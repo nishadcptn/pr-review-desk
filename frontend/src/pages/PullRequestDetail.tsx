@@ -1,0 +1,564 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Link, useParams } from "react-router-dom";
+import Markdown from "react-markdown";
+import remarkGfm from "remark-gfm";
+import { ArrowLeft, Check, CircleAlert, CircleCheck, ExternalLink, FileCode, GitBranch, Inbox, MessageSquare, Pencil, RefreshCw, Sparkles, Undo2, X } from "lucide-react";
+import { api, useApi, type Activity, type Finding, type FindingStatus, type PullRequest, type Review, type Severity, type Status } from "../api";
+import { AuthorChip, Badge, Button, Card, EmptyState, ErrorBanner, LoadingBlock, Modal, ReviewStatusBadge, SeverityBadge, cx, useToast } from "../components/ui";
+import { formatCost, formatDuration, shortSha, timeAgo } from "../format";
+import { NewReviewBadge, PrIcon, pullsLink } from "./PullRequests";
+import { ActivityItem, PrStateChips } from "../components/activity";
+
+interface Detail {
+  pr: PullRequest;
+  findings: Finding[];
+  reviews: Review[];
+  activity: Activity[];
+}
+
+const TABS: { key: FindingStatus; label: string }[] = [
+  { key: "pending", label: "Needs decision" },
+  { key: "posted", label: "Posted" },
+  { key: "declined", label: "Declined" },
+  { key: "outdated", label: "Outdated" },
+];
+
+export default function PullRequestDetail() {
+  const { id } = useParams();
+  const { data, error, reload } = useApi<Detail>(`/prs/${id}`, 5000);
+  const [tab, setTab] = useState<FindingStatus>("pending");
+  const [severity, setSeverity] = useState<Severity | "all">("all");
+  const [bulkPosting, setBulkPosting] = useState(false);
+  const [requesting, setRequesting] = useState(false);
+  const [approving, setApproving] = useState(false);
+  const { data: status } = useApi<Status>("/status", 0);
+  const me = status?.gh_user ?? null;
+  const toast = useToast();
+
+  // Remember what was new when you opened the PR, then mark it seen. The highlights
+  // stay for this visit even though the next refresh no longer reports them as new.
+  const [newIds, setNewIds] = useState<Set<number>>(new Set());
+  const [lastViewed, setLastViewed] = useState<{ at: string | null; newReview: boolean }>({ at: null, newReview: false });
+  const seenFor = useRef<string | null>(null);
+  useEffect(() => {
+    if (!data || data.pr.id !== Number(id) || seenFor.current === id) return;
+    seenFor.current = id ?? null;
+    setNewIds(new Set(data.activity.filter((a) => a.is_new && !a.is_mine).map((a) => a.id)));
+    setLastViewed({ at: data.pr.last_viewed_at, newReview: !!data.pr.new_review });
+    api(`/prs/${data.pr.id}/seen`, { method: "POST" }).catch(() => {});
+  }, [data, id]);
+
+  const counts = useMemo(() => {
+    const c: Record<FindingStatus, number> = { pending: 0, posted: 0, declined: 0, outdated: 0 };
+    data?.findings.forEach((f) => c[f.status]++);
+    return c;
+  }, [data]);
+
+  if (error && !data) return <ErrorBanner>{error}</ErrorBanner>;
+  if (!data) return <LoadingBlock />;
+
+  const { pr, reviews } = data;
+  const latest = reviews[0];
+  const shown = data.findings.filter((f) => f.status === tab && (severity === "all" || f.severity === severity));
+  const busy = pr.review_status === "queued" || pr.review_status === "reviewing";
+  const mine = !!me && !!pr.author && pr.author.toLowerCase() === me.toLowerCase();
+  const approvedByMe = !!me && pr.approved_by.some((a) => a.toLowerCase() === me.toLowerCase());
+  // Findings from a review that finished after your previous visit.
+  const isNewFinding = (f: Finding) => lastViewed.newReview && f.status === "pending" && f.created_at > (lastViewed.at ?? "");
+
+  const requestReview = async () => {
+    setRequesting(true);
+    try {
+      await api(`/prs/${pr.id}/review`, { method: "POST" });
+      toast("success", "Review queued");
+      reload();
+    } catch (e) {
+      toast("error", (e as Error).message);
+    } finally {
+      setRequesting(false);
+    }
+  };
+
+  const postAllShown = async () => {
+    if (!confirm(`Post ${shown.length} comment${shown.length === 1 ? "" : "s"} to GitHub as you?`)) return;
+    setBulkPosting(true);
+    let ok = 0;
+    for (const f of shown) {
+      try {
+        await api(`/findings/${f.id}/accept`, { method: "POST", body: {} });
+        ok++;
+      } catch (e) {
+        toast("error", `${f.title}: ${(e as Error).message}`);
+      }
+    }
+    setBulkPosting(false);
+    if (ok) toast("success", `Posted ${ok} comment${ok === 1 ? "" : "s"}`);
+    reload();
+  };
+
+  return (
+    <>
+      <Link to={pullsLink()} className="mb-4 inline-flex items-center gap-1.5 text-sm text-muted hover:text-fg">
+        <ArrowLeft className="size-4" /> Pull requests
+      </Link>
+
+      <div className="mb-6 flex flex-wrap items-start justify-between gap-4">
+        <div className="min-w-0">
+          <div className="flex items-start gap-2.5">
+            <div className="mt-1.5">
+              <PrIcon pr={pr} />
+            </div>
+            <h1 className="text-[22px] leading-snug font-semibold tracking-tight">
+              {pr.title} <span className="font-normal text-muted">#{pr.number}</span>
+            </h1>
+          </div>
+          <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 pl-7 text-sm text-muted">
+            <AuthorChip login={pr.author} me={me} size="md" />
+            <span>{pr.full_name}</span>
+            <span className="inline-flex items-center gap-1">
+              <GitBranch className="size-3.5" />
+              <code className="font-mono text-xs">{pr.head_ref}</code> → <code className="font-mono text-xs">{pr.base_ref}</code>
+            </span>
+            <ReviewStatusBadge status={pr.review_status} />
+            <PrStateChips pr={pr} showNew={false} />
+            {lastViewed.newReview && <NewReviewBadge />}
+          </div>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <a href={pr.url} target="_blank" rel="noreferrer">
+            <Button icon={<ExternalLink className="size-4" />}>GitHub</Button>
+          </a>
+          {pr.state === "open" && (
+            <Button icon={<RefreshCw className="size-4" />} onClick={requestReview} loading={requesting} disabled={busy}>
+              {pr.review_status === "skipped" || pr.review_status === "new" ? "Review now" : "Re-review"}
+            </Button>
+          )}
+          {pr.state === "open" && (
+            <Button
+              variant="success"
+              icon={<CircleCheck className="size-4" />}
+              disabled={mine}
+              title={mine ? "GitHub doesn't let you approve your own pull request" : approvedByMe ? "You've already approved this; approving again adds another approval at the latest commit" : undefined}
+              onClick={() => setApproving(true)}
+            >
+              {approvedByMe ? "Approve again" : "Approve"}
+            </Button>
+          )}
+        </div>
+      </div>
+
+      <ApproveDialog open={approving} onClose={() => setApproving(false)} pr={pr} pending={counts.pending} onDone={reload} />
+      <GitHubStatus pr={pr} pending={counts.pending} />
+      <ReviewSummary pr={pr} latest={latest} />
+
+      <div className="mt-8 mb-3 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex gap-1 border-b border-border">
+          {TABS.map((t) => (
+            <button
+              key={t.key}
+              onClick={() => setTab(t.key)}
+              className={cx(
+                "-mb-px flex items-center gap-1.5 border-b-2 px-3 py-2 text-sm transition",
+                tab === t.key ? "border-accent font-medium text-fg" : "border-transparent text-muted hover:text-fg",
+              )}
+            >
+              {t.label}
+              <span className={cx("rounded-full px-1.5 text-xs tabular-nums", tab === t.key && t.key === "pending" && counts.pending ? "bg-accent text-white" : "bg-subtle text-muted")}>
+                {counts[t.key]}
+              </span>
+            </button>
+          ))}
+        </div>
+        <div className="flex items-center gap-2">
+          <div className="flex h-8 rounded-lg border border-border bg-panel p-0.5">
+            {(["all", "high", "medium", "low"] as const).map((s) => (
+              <button
+                key={s}
+                onClick={() => setSeverity(s)}
+                className={cx("rounded-md px-2.5 text-[13px] capitalize transition", severity === s ? "bg-subtle font-medium text-fg" : "text-muted hover:text-fg")}
+              >
+                {s}
+              </button>
+            ))}
+          </div>
+          {tab === "pending" && shown.length > 1 && (
+            <Button size="sm" variant="success" icon={<Check className="size-4" />} loading={bulkPosting} onClick={postAllShown}>
+              Post all {shown.length}
+            </Button>
+          )}
+        </div>
+      </div>
+
+      {shown.length === 0 ? (
+        <Card>
+          <EmptyState icon={<Inbox className="size-5" />} title={tab === "pending" ? "Nothing waiting for you" : `No ${tab} findings`}>
+            {tab === "pending" && pr.review_status === "done" && counts.posted + counts.declined === 0
+              ? "Claude didn't find anything worth commenting on in this pull request."
+              : null}
+          </EmptyState>
+        </Card>
+      ) : (
+        <div className="space-y-3">
+          {shown.map((f) => (
+            <FindingCard key={f.id} finding={f} pr={pr} isNew={isNewFinding(f)} onChange={reload} />
+          ))}
+        </div>
+      )}
+
+      <ActivitySection activity={data.activity} newIds={newIds} url={pr.url} />
+
+      {reviews.length > 0 && <ReviewHistory reviews={reviews} />}
+    </>
+  );
+}
+
+function ReviewSummary({ pr, latest }: { pr: PullRequest; latest: Review | undefined }) {
+  if (pr.review_status === "skipped" && !latest) {
+    return (
+      <Card className="flex items-start gap-3 p-5">
+        <CircleAlert className="mt-0.5 size-5 shrink-0 text-muted" />
+        <div className="text-sm text-muted">
+          This pull request wasn't reviewed automatically, either because it was already open when you added the repository or because it's a draft. Use{" "}
+          <span className="font-medium text-fg">Review now</span> to review it.
+        </div>
+      </Card>
+    );
+  }
+  if (!latest) return null;
+  return (
+    <Card className="p-5">
+      <div className="flex items-start gap-3">
+        <div className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-accent-soft text-accent">
+          <Sparkles className="size-4" />
+        </div>
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-muted">
+            <span className="font-medium text-fg">Claude's review</span>
+            {latest.head_sha && <span>at <code className="font-mono">{shortSha(latest.head_sha)}</code></span>}
+            {latest.status === "running" ? <span>in progress…</span> : <span>{timeAgo(latest.finished_at)}</span>}
+            {latest.duration_ms != null && <span>{formatDuration(latest.duration_ms)}</span>}
+            {latest.cost_usd != null && <span>{formatCost(latest.cost_usd)}</span>}
+          </div>
+          {latest.status === "failed" ? (
+            <p className="mt-1.5 text-sm break-words text-high">{latest.error}</p>
+          ) : latest.status === "running" ? (
+            <p className="mt-1.5 text-sm text-muted">Claude is reading the changes. Findings will appear here when it finishes.</p>
+          ) : (
+            <p className="prose-comment mt-1.5 text-sm leading-relaxed"><InlineCode text={latest.summary || "No summary."} /></p>
+          )}
+          {pr.reviewed_sha && pr.head_sha !== pr.reviewed_sha && pr.state === "open" && (
+            <p className="mt-2 text-[13px] text-medium">New commits were pushed after this review. A new review starts automatically.</p>
+          )}
+        </div>
+      </div>
+    </Card>
+  );
+}
+
+const APPROVE_PRESETS = ["Looks good to me!", "LGTM 🚀", "Looks good, thanks for the changes!"];
+
+function ApproveDialog({ open, onClose, pr, pending, onDone }: { open: boolean; onClose: () => void; pr: PullRequest; pending: number; onDone: () => void }) {
+  const [text, setText] = useState(APPROVE_PRESETS[0]);
+  const [busy, setBusy] = useState(false);
+  const toast = useToast();
+
+  const submit = async () => {
+    setBusy(true);
+    try {
+      await api(`/prs/${pr.id}/approve`, { method: "POST", body: { body: text } });
+      toast("success", `Approved #${pr.number} on GitHub`);
+      onClose();
+      onDone();
+    } catch (e) {
+      toast("error", (e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Modal open={open} onClose={() => !busy && onClose()} title={`Approve #${pr.number}`}>
+      <div className="mb-2 flex flex-wrap gap-1.5">
+        {APPROVE_PRESETS.map((p) => (
+          <button
+            key={p}
+            onClick={() => setText(p)}
+            className={cx(
+              "rounded-full border px-2.5 py-1 text-xs transition",
+              text === p ? "border-ok/40 bg-ok-soft text-ok" : "border-border text-muted hover:bg-subtle hover:text-fg",
+            )}
+          >
+            {p}
+          </button>
+        ))}
+      </div>
+      <textarea
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        rows={4}
+        autoFocus
+        placeholder="Optional comment"
+        className="w-full resize-y rounded-lg border border-border bg-bg p-3 text-sm leading-relaxed outline-none focus:border-accent focus:ring-3 focus:ring-accent/15"
+      />
+      <p className="mt-1 text-xs text-muted">
+        Submitted as an approving review under your GitHub account, at commit <code className="font-mono">{shortSha(pr.head_sha)}</code>. GitHub Markdown.
+      </p>
+      {pending > 0 && (
+        <p className="mt-3 rounded-lg border border-medium/30 bg-medium-soft px-3 py-2 text-[13px] text-medium">
+          {pending} finding{pending === 1 ? " is" : "s are"} still waiting for your decision.
+        </p>
+      )}
+      <div className="mt-4 flex justify-end gap-2">
+        <Button variant="ghost" onClick={onClose} disabled={busy}>
+          Cancel
+        </Button>
+        <Button variant="success" icon={<CircleCheck className="size-4" />} loading={busy} onClick={submit}>
+          Approve
+        </Button>
+      </div>
+    </Modal>
+  );
+}
+
+function FindingCard({ finding: f, pr, isNew, onChange }: { finding: Finding; pr: PullRequest; isNew: boolean; onChange: () => void }) {
+  const [editing, setEditing] = useState(false);
+  const [text, setText] = useState(f.draft_comment ?? "");
+  const [busy, setBusy] = useState<"accept" | "decline" | "restore" | null>(null);
+  const toast = useToast();
+
+  const act = async (action: "accept" | "decline" | "restore", body?: unknown) => {
+    setBusy(action);
+    try {
+      await api(`/findings/${f.id}/${action}`, { method: "POST", body: body ?? {} });
+      toast("success", action === "accept" ? "Comment posted to GitHub" : action === "decline" ? "Finding declined" : "Moved back to Needs decision");
+      setEditing(false);
+      onChange();
+    } catch (e) {
+      toast("error", (e as Error).message);
+      onChange();
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const location = f.path ? `${f.path}${f.line ? `:${f.line}` : ""}` : null;
+  const fileUrl = f.path ? `https://github.com/${pr.full_name}/blob/${f.head_sha}/${f.path}${f.line ? `#L${f.line}` : ""}` : null;
+
+  return (
+    <Card className={cx("overflow-hidden", f.status === "outdated" && "opacity-70", isNew && "border-accent/50 ring-1 ring-accent/20")}>
+      <div className="flex flex-wrap items-start gap-x-3 gap-y-2 px-5 pt-4">
+        <SeverityBadge severity={f.severity} />
+        {isNew && <Badge className="bg-accent text-white">New</Badge>}
+        <h3 className="prose-comment min-w-0 flex-1 text-[15px] leading-snug font-medium"><InlineCode text={f.title} /></h3>
+        {f.category && <Badge className="bg-subtle text-muted">{f.category}</Badge>}
+      </div>
+
+      <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 px-5 text-xs text-muted">
+        {location && fileUrl && (
+          <a href={fileUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 font-mono hover:text-accent">
+            <FileCode className="size-3.5" />
+            {location}
+          </a>
+        )}
+        <span
+          className="inline-flex items-center gap-1"
+          title={f.in_diff ? "Posted on the line in the PR's Files changed view" : "This line isn't in the diff, so it's posted as a PR comment that links to the line"}
+        >
+          <MessageSquare className="size-3.5" />
+          {f.in_diff ? "Inline comment" : "General PR comment"}
+        </span>
+      </div>
+
+      <div className="px-5 py-4">
+        {editing ? (
+          <div>
+            <textarea
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+              rows={Math.min(18, Math.max(6, text.split("\n").length + 1))}
+              className="w-full resize-y rounded-lg border border-border bg-bg p-3 font-mono text-[13px] leading-relaxed outline-none focus:border-accent focus:ring-3 focus:ring-accent/15"
+            />
+            <p className="mt-1 text-xs text-muted">GitHub Markdown. This exact text is posted under your name.</p>
+          </div>
+        ) : (
+          <div className="prose-comment text-sm leading-relaxed">
+            <Markdown remarkPlugins={[remarkGfm]}>{f.status === "posted" && f.posted_body ? stripHeading(f.posted_body) : f.body}</Markdown>
+            {f.status !== "posted" && f.suggestion && (
+              <div className="mt-3">
+                <div className="mb-1 text-xs font-medium text-muted">Suggested replacement{f.line ? ` for line ${f.line}` : ""}</div>
+                <pre className="!m-0">
+                  <code>{f.suggestion}</code>
+                </pre>
+              </div>
+            )}
+          </div>
+        )}
+        {f.error && f.status === "pending" && <p className="mt-3 text-[13px] text-high">Last attempt failed: {f.error}</p>}
+      </div>
+
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border bg-subtle/50 px-5 py-2.5">
+        <FindingMeta f={f} />
+        <div className="flex gap-2">
+          {f.status === "pending" &&
+            (editing ? (
+              <>
+                <Button size="sm" variant="ghost" onClick={() => { setEditing(false); setText(f.draft_comment ?? ""); }}>
+                  Cancel
+                </Button>
+                <Button size="sm" variant="success" icon={<Check className="size-4" />} loading={busy === "accept"} disabled={!text.trim()} onClick={() => act("accept", { body: text })}>
+                  Post edited comment
+                </Button>
+              </>
+            ) : (
+              <>
+                <Button size="sm" variant="ghost" icon={<X className="size-4" />} loading={busy === "decline"} disabled={!!busy} onClick={() => act("decline")}>
+                  Decline
+                </Button>
+                <Button size="sm" icon={<Pencil className="size-3.5" />} disabled={!!busy} onClick={() => { setText(f.draft_comment ?? ""); setEditing(true); }}>
+                  Edit
+                </Button>
+                <Button size="sm" variant="success" icon={<Check className="size-4" />} loading={busy === "accept"} disabled={!!busy} onClick={() => act("accept")}>
+                  Accept &amp; post
+                </Button>
+              </>
+            ))}
+          {f.status === "posted" && f.comment_url && (
+            <a href={f.comment_url} target="_blank" rel="noreferrer">
+              <Button size="sm" icon={<ExternalLink className="size-3.5" />}>View on GitHub</Button>
+            </a>
+          )}
+          {f.status === "declined" && (
+            <Button size="sm" variant="ghost" icon={<Undo2 className="size-3.5" />} loading={busy === "restore"} onClick={() => act("restore")}>
+              Restore
+            </Button>
+          )}
+        </div>
+      </div>
+    </Card>
+  );
+}
+
+function FindingMeta({ f }: { f: Finding }) {
+  const text = {
+    pending: `Found ${timeAgo(f.created_at)} at ${shortSha(f.head_sha)}`,
+    posted: `Posted ${timeAgo(f.decided_at)}`,
+    declined: `Declined ${timeAgo(f.decided_at)}`,
+    outdated: `Replaced by a newer review of later commits`,
+  }[f.status];
+  return <span className="text-xs text-muted">{text}</span>;
+}
+
+/** The posted comment starts with a bold "[Severity] title" line that the card already shows. */
+function stripHeading(body: string) {
+  return body.replace(/^(\[`[^\]]*`\]\([^)]*\)\n\n)?\*\*\[(High|Medium|Low)\][^\n]*\*\*\n\n/, "$1");
+}
+
+function ReviewHistory({ reviews }: { reviews: Review[] }) {
+  return (
+    <details className="group mt-8">
+      <summary className="cursor-pointer text-sm text-muted select-none hover:text-fg">Review runs ({reviews.length})</summary>
+      <Card className="mt-3">
+        <ul className="divide-y divide-border text-sm">
+          {reviews.map((r) => (
+            <li key={r.id} className="flex flex-wrap items-center gap-x-4 gap-y-1 px-5 py-2.5">
+              <span className={cx("font-medium", r.status === "failed" ? "text-high" : r.status === "running" ? "text-accent" : "text-ok")}>{r.status}</span>
+              <code className="font-mono text-xs text-muted">{shortSha(r.head_sha)}</code>
+              <span className="text-muted">{timeAgo(r.started_at)}</span>
+              <span className="text-muted">{formatDuration(r.duration_ms)}</span>
+              <span className="text-muted">{formatCost(r.cost_usd)}</span>
+              {r.finding_count != null && <span className="text-muted">{r.finding_count} new findings</span>}
+              {r.error && <span className="w-full truncate text-xs text-high">{r.error}</span>}
+            </li>
+          ))}
+        </ul>
+      </Card>
+    </details>
+  );
+}
+
+/** Renders `code` spans in short one-line text such as titles and summaries. */
+function InlineCode({ text }: { text: string }) {
+  return (
+    <>
+      {text.split(/(`[^`]+`)/).map((part, i) =>
+        part.startsWith("`") && part.endsWith("`") && part.length > 2 ? <code key={i}>{part.slice(1, -1)}</code> : part,
+      )}
+    </>
+  );
+}
+
+/** Tells you what happened on GitHub that might change whether to post: merged, closed, approved. */
+function GitHubStatus({ pr, pending }: { pr: PullRequest; pending: number }) {
+  const notes: { tone: string; text: React.ReactNode }[] = [];
+  if (pr.merged) {
+    notes.push({
+      tone: "border-merged/30 bg-merged-soft text-merged",
+      text: <>Merged{pr.merged_by ? ` by ${pr.merged_by}` : ""} {timeAgo(pr.merged_at)}.{pending > 0 && " Comments you post now go on a merged pull request."}</>,
+    });
+  } else if (pr.state === "closed") {
+    notes.push({
+      tone: "border-border bg-subtle text-muted",
+      text: <>Closed without merging {timeAgo(pr.closed_at)}.{pending > 0 && " Comments you post now go on a closed pull request."}</>,
+    });
+  }
+  if (pr.changes_requested_by.length) {
+    notes.push({ tone: "border-high/30 bg-high-soft text-high", text: <>Changes requested by {pr.changes_requested_by.join(", ")}.</> });
+  }
+  if (pr.approved_by.length && !pr.merged) {
+    notes.push({
+      tone: "border-ok/30 bg-ok-soft text-ok",
+      text: (
+        <>
+          Approved by {pr.approved_by.join(", ")}.{pending > 0 && ` You still have ${pending} finding${pending === 1 ? "" : "s"} waiting, so post anything important before it's merged.`}
+        </>
+      ),
+    });
+  }
+  if (!notes.length) return null;
+  return (
+    <div className="mb-4 space-y-2">
+      {notes.map((n, i) => (
+        <div key={i} className={cx("rounded-lg border px-4 py-2.5 text-sm", n.tone)}>
+          {n.text}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function ActivitySection({ activity, newIds, url }: { activity: Activity[]; newIds: Set<number>; url: string }) {
+  const [showAll, setShowAll] = useState(false);
+  const others = activity.filter((a) => !a.is_mine).length;
+  const visible = showAll ? activity : activity.slice(0, 15);
+  return (
+    <Card className="mt-8">
+      <div className="flex items-start justify-between gap-4 border-b border-border px-5 py-4">
+        <div>
+          <h2 className="text-[15px] font-semibold">Activity on GitHub</h2>
+          <p className="mt-0.5 text-[13px] text-muted">
+            {activity.length === 0
+              ? "No reviews or comments yet."
+              : `${others} from others${newIds.size ? `, ${newIds.size} new since you last looked` : ""}. Checked each time the service polls GitHub.`}
+          </p>
+        </div>
+        <a href={url} target="_blank" rel="noreferrer">
+          <Button size="sm" icon={<ExternalLink className="size-3.5" />}>Conversation</Button>
+        </a>
+      </div>
+      {activity.length > 0 && (
+        <ul className="divide-y divide-border">
+          {visible.map((a) => (
+            <ActivityItem key={a.id} a={a} highlight={newIds.has(a.id)} />
+          ))}
+        </ul>
+      )}
+      {activity.length > visible.length && (
+        <div className="border-t border-border px-5 py-2.5">
+          <Button size="sm" variant="ghost" onClick={() => setShowAll(true)}>
+            Show all {activity.length}
+          </Button>
+        </div>
+      )}
+    </Card>
+  );
+}

@@ -1,0 +1,16 @@
+# systemd user service template. deploy/install.sh fills in the @...@ placeholders
+# and installs it into ~/.config/systemd/user/.
+[Unit]
+Description=PR Reviewer (Claude Code reviews, human-approved comments)
+After=network-online.target
+
+[Service]
+WorkingDirectory=@PROJECT_DIR@
+# systemd starts with a minimal PATH; give it the one gh, claude, git and uv were found on.
+Environment=PATH=@PATH@
+ExecStart=@UV@ run --frozen pr-reviewer
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=default.target

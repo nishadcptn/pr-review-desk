@@ -1,0 +1,256 @@
+"""GitHub access through the gh CLI login and git already set up on this machine."""
+
+import json
+import re
+import shutil
+import subprocess
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Any, Iterator
+
+from . import config
+
+
+class GitHubError(RuntimeError):
+    pass
+
+
+def _run(cmd: list[str], *, input: str | None = None, cwd: Path | None = None, timeout: int = 180) -> str:
+    try:
+        proc = subprocess.run(
+            cmd, input=input, cwd=cwd, capture_output=True, text=True, timeout=timeout
+        )
+    except subprocess.TimeoutExpired:
+        raise GitHubError(f"Timed out after {timeout}s: {' '.join(cmd[:4])}")
+    except FileNotFoundError:
+        raise GitHubError(f"Command not found: {cmd[0]}")
+    if proc.returncode != 0:
+        message = (proc.stderr or proc.stdout).strip()
+        raise GitHubError(message or f"{cmd[0]} exited with code {proc.returncode}")
+    return proc.stdout
+
+
+def gh(*args: str, input: str | None = None) -> str:
+    return _run([config.GH_BIN, *args], input=input)
+
+
+def gh_api(path: str, *, method: str = "GET", payload: dict | None = None) -> Any:
+    args = ["api", "-X", method, path]
+    if payload is not None:
+        args += ["--input", "-"]
+    out = gh(*args, input=json.dumps(payload) if payload is not None else None)
+    return json.loads(out) if out.strip() else None
+
+
+def git(*args: str, cwd: Path | None = None, timeout: int = 600) -> str:
+    # Authenticate git over HTTPS with the gh login, whatever the global git config says.
+    return _run(
+        [
+            config.GIT_BIN,
+            "-c", "credential.helper=",
+            "-c", f"credential.helper=!{config.GH_BIN} auth git-credential",
+            *args,
+        ],
+        cwd=cwd,
+        timeout=timeout,
+    )
+
+
+# ---------------------------------------------------------------- REST API
+
+_REPO_RE = re.compile(r"^(?:https?://github\.com/)?([\w.-]+)/([\w.-]+?)(?:\.git)?/?$")
+
+
+def normalize_repo(value: str) -> str | None:
+    m = _REPO_RE.match(value.strip())
+    return f"{m.group(1)}/{m.group(2)}" if m else None
+
+
+def current_user() -> str:
+    return gh_api("user")["login"]
+
+
+def get_repo(full_name: str) -> dict:
+    return gh_api(f"repos/{full_name}")
+
+
+def list_open_prs(full_name: str) -> list[dict]:
+    return gh_api(f"repos/{full_name}/pulls?state=open&per_page=100&sort=updated&direction=desc")
+
+
+def get_pr(full_name: str, number: int) -> dict:
+    return gh_api(f"repos/{full_name}/pulls/{number}")
+
+
+def get_pr_diff(full_name: str, number: int) -> str:
+    return gh("pr", "diff", str(number), "--repo", full_name, "--color", "never")
+
+
+def post_inline_comment(full_name: str, number: int, commit_id: str, path: str, line: int, body: str) -> str:
+    res = gh_api(
+        f"repos/{full_name}/pulls/{number}/comments",
+        method="POST",
+        payload={"body": body, "commit_id": commit_id, "path": path, "line": line, "side": "RIGHT"},
+    )
+    return res["html_url"]
+
+
+def post_general_comment(full_name: str, number: int, body: str) -> str:
+    res = gh_api(f"repos/{full_name}/issues/{number}/comments", method="POST", payload={"body": body})
+    return res["html_url"]
+
+
+def approve_pr(full_name: str, number: int, commit_id: str, body: str) -> str:
+    """Submit an approving review as the gh user. GitHub refuses approvals of your own PR."""
+    payload = {"event": "APPROVE", "commit_id": commit_id}
+    if body:
+        payload["body"] = body
+    res = gh_api(f"repos/{full_name}/pulls/{number}/reviews", method="POST", payload=payload)
+    return res["html_url"]
+
+
+_ACTIVITY_FIELDS = """
+    number state merged mergedAt closedAt updatedAt reviewDecision
+    mergedBy { login }
+    reviews(last: 100) { nodes { databaseId state body submittedAt url author { login __typename } } }
+    comments(last: 100) { nodes { databaseId body createdAt url author { login __typename } } }
+    reviewThreads(last: 50) {
+      nodes {
+        isResolved
+        comments(first: 30) { nodes { databaseId body createdAt url path line originalLine author { login __typename } } }
+      }
+    }
+"""
+
+ACTIVITY_BATCH = 10
+
+
+def fetch_pr_activity(full_name: str, numbers: list[int]) -> dict[int, dict]:
+    """Reviews, comments and merge state for several PRs, one GraphQL request per batch."""
+    owner, name = full_name.split("/", 1)
+    result: dict[int, dict] = {}
+    for i in range(0, len(numbers), ACTIVITY_BATCH):
+        batch = numbers[i : i + ACTIVITY_BATCH]
+        aliases = "\n".join(f"pr{n}: pullRequest(number: {n}) {{ {_ACTIVITY_FIELDS} }}" for n in batch)
+        query = f"query($owner: String!, $name: String!) {{ repository(owner: $owner, name: $name) {{ {aliases} }} }}"
+        res = gh_api("graphql", method="POST", payload={"query": query, "variables": {"owner": owner, "name": name}})
+        repo = (res.get("data") or {}).get("repository") or {}
+        for n in batch:
+            if repo.get(f"pr{n}"):
+                result[n] = repo[f"pr{n}"]
+    return result
+
+
+# ---------------------------------------------------------------- local checkout
+
+def _slug(full_name: str) -> str:
+    return full_name.replace("/", "__")
+
+
+def clone_path(full_name: str) -> Path:
+    return config.REPOS_DIR / _slug(full_name)
+
+
+def ensure_clone(full_name: str) -> Path:
+    path = clone_path(full_name)
+    if not (path / ".git").exists():
+        shutil.rmtree(path, ignore_errors=True)  # leftovers from an interrupted clone
+        config.REPOS_DIR.mkdir(parents=True, exist_ok=True)
+        # Blobless clone: full history, file contents fetched only when checked out.
+        git(
+            "clone", "--filter=blob:none", "--no-checkout",
+            f"https://github.com/{full_name}.git", str(path),
+            timeout=1800,
+        )
+    return path
+
+
+@contextmanager
+def pr_worktree(full_name: str, number: int, base_ref: str) -> Iterator[tuple[Path, str]]:
+    """Check out the PR head in a temporary worktree. Yields (path, head_sha)."""
+    repo = ensure_clone(full_name)
+    git(
+        "fetch", "--no-tags", "--force", "origin",
+        f"+refs/pull/{number}/head:refs/prr/pr-{number}",
+        f"+refs/heads/{base_ref}:refs/prr/base-{number}",
+        cwd=repo,
+    )
+    head_sha = git("rev-parse", f"refs/prr/pr-{number}", cwd=repo).strip()
+
+    wt = config.WORKTREES_DIR / f"{_slug(full_name)}-{number}"
+    _remove_worktree(repo, wt)
+    config.WORKTREES_DIR.mkdir(parents=True, exist_ok=True)
+    git("worktree", "add", "--detach", "--force", str(wt), head_sha, cwd=repo)
+    try:
+        yield wt, head_sha
+    finally:
+        _remove_worktree(repo, wt)
+
+
+def _remove_worktree(repo: Path, wt: Path) -> None:
+    if wt.exists():
+        try:
+            git("worktree", "remove", "--force", str(wt), cwd=repo)
+        except GitHubError:
+            shutil.rmtree(wt, ignore_errors=True)
+    try:
+        git("worktree", "prune", cwd=repo)
+    except GitHubError:
+        pass
+
+
+def local_diff(full_name: str, number: int) -> str:
+    """Fallback when GitHub refuses to render a diff (e.g. too large). Needs pr_worktree's fetch."""
+    return git(
+        "diff", "--no-color", "--no-ext-diff",
+        f"refs/prr/base-{number}...refs/prr/pr-{number}",
+        cwd=clone_path(full_name),
+    )
+
+
+# ---------------------------------------------------------------- diff parsing
+
+_HUNK_RE = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@")
+
+
+def commentable_lines(diff: str) -> dict[str, set[int]]:
+    """Map each file in a unified diff to the new-file line numbers GitHub accepts inline comments on."""
+    result: dict[str, set[int]] = {}
+    path: str | None = None
+    in_header = False
+    new_line = 0
+    for line in diff.splitlines():
+        if line.startswith("diff --git "):
+            path, in_header = None, True
+        elif in_header:
+            if line.startswith("+++ "):
+                target = line[4:].strip()
+                path = target[2:] if target.startswith("b/") else None  # None for /dev/null
+                if path is not None:
+                    result.setdefault(path, set())
+            elif line.startswith("@@"):
+                in_header = False
+                new_line = _hunk_start(line)
+        elif line.startswith("@@"):
+            new_line = _hunk_start(line)
+        elif path is None:
+            continue
+        elif line.startswith("+") or line.startswith(" "):
+            result[path].add(new_line)
+            new_line += 1
+    return result
+
+
+def changed_files(diff: str) -> list[str]:
+    files = []
+    for line in diff.splitlines():
+        if line.startswith("diff --git "):
+            m = re.match(r"diff --git a/(.+?) b/(.+)$", line)
+            if m:
+                files.append(m.group(2))
+    return files
+
+
+def _hunk_start(line: str) -> int:
+    m = _HUNK_RE.match(line)
+    return int(m.group(1)) if m else 0
