@@ -37,14 +37,17 @@ Run it on your own machine with one command, `npx pr-review-desk`, using the `gh
 
 ## Ways to run it
 
-| | Sign-in | You need |
-| --- | --- | --- |
-| [**With npx (quickest)**](#quick-start-with-npx) | Off | Node.js, uv, `gh` and Claude Code |
-| [**From a clone of this repository**](#run-it-directly-on-your-machine) | Off | Python, uv, Node.js, `gh` and Claude Code |
-| [**With Docker on your machine**](#run-it-with-docker-on-your-machine) | Off or on | Docker, a GitHub token and a Claude login |
-| [**On a server for a team**](docs/server.md) | On | Docker, a domain with HTTPS, and a sign-in provider |
+| Way to run it | Command | Keeps running | You need |
+| --- | --- | --- | --- |
+| [**npx**, quickest](#quick-start-with-npx) | `npx pr-review-desk` | While the terminal is open | Node.js, uv, `gh` and Claude Code |
+| [**npx in the background**](#quick-start-with-npx) | `npx pr-review-desk start` | Yes, and starts at login (systemd on Linux, launchd on macOS) | Same as npx |
+| [**From a clone**](#run-it-directly-on-your-machine) | `uv run pr-reviewer` | While the terminal is open | Python, uv, Node.js, `gh` and Claude Code |
+| [**From a clone, as a systemd service**](#as-a-background-service-linux) | `./deploy/install.sh` | Yes, and starts at login | Same as from a clone, and Linux |
+| [**Docker image, no clone**](#docker-without-cloning) | `docker run … ghcr.io/nishadcptn/pr-review-desk` | Yes | Docker, a GitHub token and a Claude token |
+| [**Docker Compose**](#run-it-with-docker-on-your-machine) | `docker compose up -d` | Yes | Docker and a clone of this repository |
+| [**A server for a team**](docs/server.md) | Docker Compose with sign-in on | Yes | Docker, a domain with HTTPS, and a sign-in provider |
 
-All of them use the same settings ([Configuration](#configuration)) and keep everything in one data folder.
+Sign-in (projects with roles, the audit log) is available with Docker and on a server; the others are for one person on their own machine. All of them use the same settings ([Configuration](#configuration)) and keep everything in one data folder.
 
 ## Quick start with npx
 
@@ -123,9 +126,32 @@ uv sync
 systemctl --user restart pr-reviewer
 ```
 
+## Docker without cloning
+
+The published image, `ghcr.io/nishadcptn/pr-review-desk`, includes the dashboard, `gh` and `git`, and installs Claude Code on first start (about a minute). For one person on their own machine, without sign-in:
+
+```sh
+docker run -d --name pr-review-desk --restart unless-stopped \
+  -p 127.0.0.1:8484:8484 \
+  -v pr-review-desk-data:/data \
+  -e PRR_AUTH=off -e PRR_ALLOW_UNAUTHENTICATED_NETWORK=1 \
+  -e GH_TOKEN="$(gh auth token)" \
+  -e CLAUDE_CODE_OAUTH_TOKEN="sk-ant-oat..." \
+  ghcr.io/nishadcptn/pr-review-desk:latest
+```
+
+- `GH_TOKEN` is the GitHub account that reads your repositories and posts the comments you approve.
+- `CLAUDE_CODE_OAUTH_TOKEN` comes from running `claude setup-token` on your machine (it uses your Claude subscription). Or use an API key: `-e PRR_CLAUDE_AUTH=api_key -e ANTHROPIC_API_KEY=...`.
+- Port 8484 is only published on `127.0.0.1`, so it isn't reachable from your network; that's why sign-in can be off.
+- To keep tokens out of your shell history, put them in a file and use `--env-file` instead of `-e`.
+
+Then open http://localhost:8484. Logs: `docker logs -f pr-review-desk`. Update: `docker pull ghcr.io/nishadcptn/pr-review-desk:latest`, then remove and re-run the container (the data volume is kept).
+
+To verify that an image was built from this repository: `gh attestation verify oci://ghcr.io/nishadcptn/pr-review-desk:latest --owner nishadcptn`.
+
 ## Run it with Docker on your machine
 
-The image includes `gh` and `git`, and installs Claude Code on first start, so you only need [Docker](https://docs.docker.com/engine/install/) with Compose. The dashboard is published on `127.0.0.1:8484` only, so it isn't reachable from your network.
+With Docker Compose and a clone of this repository, which also lets you turn sign-in on. The image includes `gh` and `git`, and installs Claude Code on first start, so you only need [Docker](https://docs.docker.com/engine/install/) with Compose. The dashboard is published on `127.0.0.1:8484` only, so it isn't reachable from your network.
 
 1. Create the settings file:
 

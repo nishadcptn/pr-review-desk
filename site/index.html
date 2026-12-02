@@ -236,15 +236,18 @@
     <section id="run-it">
       <div class="wrap">
         <h2>Run it your way</h2>
-        <p>The same app and settings in every case; only where it runs changes.</p>
+        <p>The same app and settings in every case; only where it runs changes. Sign-in, with projects, roles and an audit log, is available with Docker and on a server.</p>
         <div class="table-scroll">
           <table>
-            <thead><tr><th>Where</th><th>How</th><th>Sign-in</th></tr></thead>
+            <thead><tr><th>Where</th><th>How</th><th>Keeps running</th></tr></thead>
             <tbody>
-              <tr><td>Your machine, one command</td><td><code>npx pr-review-desk</code></td><td>Off</td></tr>
-              <tr><td>Your machine, in the background</td><td><code>npx pr-review-desk start</code></td><td>Off</td></tr>
-              <tr><td>Docker</td><td><code>docker compose up -d</code></td><td>Off or on</td></tr>
-              <tr><td>A server for your team</td><td><a href="https://github.com/nishadcptn/pr-review-desk/blob/main/docs/server.md">Server guide</a></td><td>On</td></tr>
+              <tr><td>Your machine, one command</td><td><code>npx pr-review-desk</code></td><td>While the terminal is open</td></tr>
+              <tr><td>Your machine, in the background</td><td><code>npx pr-review-desk start</code></td><td>Yes, and starts at login (systemd on Linux, launchd on macOS)</td></tr>
+              <tr><td>From the source code</td><td><code>uv run pr-reviewer</code> in a <a href="https://github.com/nishadcptn/pr-review-desk#run-it-directly-on-your-machine">clone</a></td><td>While the terminal is open</td></tr>
+              <tr><td>From the source code, as a service</td><td><code>./deploy/install.sh</code> (systemd)</td><td>Yes, and starts at login</td></tr>
+              <tr><td>Docker image</td><td><code>ghcr.io/nishadcptn/pr-review-desk</code> (<a href="https://github.com/nishadcptn/pr-review-desk#docker-without-cloning">command</a>)</td><td>Yes</td></tr>
+              <tr><td>Docker Compose</td><td><code>docker compose up -d</code></td><td>Yes</td></tr>
+              <tr><td>A server for your team, with sign-in</td><td><a href="https://github.com/nishadcptn/pr-review-desk/blob/main/docs/server.md">Server guide</a></td><td>Yes</td></tr>
             </tbody>
           </table>
         </div>
