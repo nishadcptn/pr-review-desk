@@ -179,9 +179,9 @@ class Service:
                     {**fields, "status": status, "id": existing["id"]},
                 )
 
-            # PRs that left the open list were merged or closed; fetch them once more to find out which.
+            # The open listing can miss PRs when records move between pages.
             open_numbers = {p["number"] for p in prs}
-            just_closed = [
+            missing_numbers = [
                 r["number"]
                 for r in conn.execute(
                     "SELECT number FROM pull_requests WHERE repo_id = ? AND state = 'open'",
@@ -191,7 +191,7 @@ class Service:
             ]
             # Confirm missing PRs through activity sync before marking them closed.
             # GitHub's paginated listing is not an atomic snapshot.
-            needs_activity += just_closed
+            needs_activity += missing_numbers
             conn.execute("UPDATE repos SET initial_scan_done = 1 WHERE id = ?", (repo["id"],))
 
         if needs_activity:
@@ -203,6 +203,9 @@ class Service:
         data = github.fetch_pr_activity(repo["full_name"], numbers)
         with db.tx() as conn:
             for number, pr in data.items():
+                state = pr.get("state")
+                if state not in ("OPEN", "CLOSED", "MERGED"):
+                    continue
                 row = conn.execute(
                     "SELECT id FROM pull_requests WHERE repo_id = ? AND number = ?", (repo["id"], number)
                 ).fetchone()
@@ -233,7 +236,7 @@ class Service:
                         pr.get("closedAt"),
                         pr.get("updatedAt"),
                         max(others) if others else None,
-                        "open" if pr.get("state") == "OPEN" else "closed",
+                        "open" if state == "OPEN" else "closed",
                         row["id"],
                     ),
                 )
@@ -275,9 +278,11 @@ class Service:
 
         try:
             live = github.get_pr(full_name, number)
-            if live["state"] != "open":
+            if live.get("state") == "closed":
                 db.execute("UPDATE pull_requests SET state = 'closed' WHERE id = ?", (pr_id,))
                 raise reviewer.ReviewError("The PR is no longer open")
+            if live.get("state") != "open":
+                raise reviewer.ReviewError("GitHub did not confirm that the PR is open")
 
             with github.pr_worktree(full_name, number, live["base"]["ref"]) as (worktree, head_sha):
                 try:

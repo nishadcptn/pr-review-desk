@@ -136,13 +136,43 @@ def test_open_pr_pagination_rejects_invalid_response(monkeypatch):
         github.list_open_prs("acme/app")
 
 
-@pytest.mark.parametrize("remote_state, expected", [("OPEN", "open"), ("CLOSED", "closed"), (None, "open")])
-def test_missing_pr_requires_remote_confirmation(monkeypatch, remote_state, expected):
+@pytest.mark.parametrize(
+    "activity, expected",
+    [
+        ({101: {"state": "OPEN"}}, "open"),
+        ({101: {"state": "CLOSED"}}, "closed"),
+        ({101: {"state": "MERGED", "merged": True}}, "closed"),
+        ({101: {}}, "open"),
+        ({101: {"state": None}}, "open"),
+        ({101: {"state": "UNKNOWN"}}, "open"),
+        ({}, "open"),
+    ],
+)
+def test_missing_pr_requires_remote_confirmation(monkeypatch, activity, expected):
     pr = make_pr(make_project("Team"), "acme/app", 101)
     monkeypatch.setattr(github, "list_open_prs", Mock(return_value=[]))
-    activity = {} if remote_state is None else {101: {"state": remote_state}}
     monkeypatch.setattr(github, "fetch_pr_activity", Mock(return_value=activity))
 
     Service().poll_all()
 
     assert db.row("SELECT state FROM pull_requests WHERE id = ?", (pr["pr_id"],))["state"] == expected
+
+
+def test_open_pr_pagination_deduplicates_shifted_results(monkeypatch):
+    first_page = [{"number": n} for n in range(1, 101)]
+    second_page = [{"number": 100, "title": "Updated"}, {"number": 101}]
+    monkeypatch.setattr(github, "gh_api", Mock(side_effect=[first_page, second_page]))
+
+    assert github.list_open_prs("acme/app") == first_page[:-1] + second_page
+
+
+@pytest.mark.parametrize("remote_state", [{}, {"state": None}, {"state": "unknown"}])
+def test_review_keeps_pr_open_when_github_state_is_unknown(monkeypatch, remote_state):
+    pr = make_pr(make_project("Team"), "acme/app", 101)
+    db.execute("UPDATE pull_requests SET review_status = 'queued' WHERE id = ?", (pr["pr_id"],))
+    monkeypatch.setattr(github, "get_pr", Mock(return_value=remote_state))
+
+    Service().review_pr(pr["pr_id"])
+
+    row = db.row("SELECT state, review_status FROM pull_requests WHERE id = ?", (pr["pr_id"],))
+    assert row == {"state": "open", "review_status": "failed"}
