@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 from time import time
 from uuid import uuid4
 
-from . import config, db, github, jira, qa_plan, review_impact, review_providers, review_rules, reviewer
+from . import config, db, github, jira, qa_plan, review_impact, review_providers, review_rules, review_verification, reviewer
 
 log = logging.getLogger("pr_reviewer")
 
@@ -377,6 +377,7 @@ class Service:
                 result = provider.review(review_providers.ReviewRequest(
                     worktree, prompt, model, effort if provider.capabilities.accepts_effort else "",
                 ))
+            verified, verification = review_verification.check(result.findings, diff)
             jira_assessment = jira.assess(pr["review_project_id"], live, diff, provider, model)
 
             latest = github.get_pr(full_name, number)
@@ -396,16 +397,16 @@ class Service:
                     self._expire_findings(conn, pr_id, current["head_sha"])
                     self._mark_snapshot_superseded(conn, pr_id, review_id)
                     return True
-                findings = review_rules.keep_findings(result.findings, project_rules, repo_rules)
+                findings = review_rules.keep_findings(verified, project_rules, repo_rules)
                 stored = self._write_findings(
                     conn, pr_id, review_id, head_sha, findings, lines, scopes=(project_rules, repo_rules),
                 )
                 conn.execute(
                     "UPDATE reviews SET status = 'done', lease_until = NULL, summary = ?, finding_count = ?, impact = ?, "
-                    "jira_assessment = ?, qa_plan = ?, "
+                    "jira_assessment = ?, qa_plan = ?, verification = ?, "
                     "cost_usd = ?, duration_ms = ?, claude_auth = ?, finished_at = ? WHERE id = ?",
                     (result.summary, stored, json.dumps(impact),
-                     json.dumps(jira_assessment) if jira_assessment else None, json.dumps(proposed_checks),
+                     json.dumps(jira_assessment) if jira_assessment else None, json.dumps(proposed_checks), json.dumps(verification) if verification else None,
                      result.cost_usd, result.duration_ms,
                      result.auth_mode, now(), review_id),
                 )

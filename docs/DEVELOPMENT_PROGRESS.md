@@ -95,3 +95,8 @@
 
 - Task 15 merged through PR #35 at d01fa7f61db1604b2ca068e96643709dadffd645. Fifteen of 23 items merged.
 - Task 16 generates proposed QA checks from changed paths and impact cues. 138 backend tests, Ruff, production build and five Chromium tests passed. The app does not execute the generated checks.
+
+## Task 17 continuation
+
+- Task 16 merged through PR #36 at 75819b8b8da52ba0fd8dc25862063094c7802bf9. Sixteen of 23 items merged.
+- Task 17 adds opt-in independent verification using a tool-free provider call. 140 backend tests, Ruff, shell syntax, production build and five Chromium tests passed. Hosted verification was exercised with fixtures.

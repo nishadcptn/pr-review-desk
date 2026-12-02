@@ -199,3 +199,7 @@ The Jira integration is disabled until deployment administrators map dashboard p
 - `PRR_JIRA_CRITERIA_FIELD` optionally selects a field such as `customfield_1234`. Otherwise the app reads an **Acceptance criteria** heading in the issue description.
 
 The app reads up to three allowed Jira keys found in a PR title, head branch, or description. Set `PRR_JIRA_AI=1` only when Jira criteria may be sent to the configured AI review provider. The assessment uses a bounded diff and is advisory. It does not execute tests or modify Jira or GitHub.
+
+### Independent finding verification
+
+Set `PRR_REVIEW_VERIFY_PROVIDER` to a configured provider to add a second, tool-free pass. `PRR_REVIEW_VERIFY_MODEL` optionally selects its model. The verifier receives up to 15 draft findings and a diff capped at 45,000 characters. Enable it only when repository context is approved for that provider. A second call may consume extra quota. If verification fails or the diff is too large, all original findings remain. High-severity and security findings always remain available for a human decision.

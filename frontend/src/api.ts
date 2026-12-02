@@ -214,6 +214,7 @@ export interface Review {
   impact?: ReviewImpact | null;
   jira_assessment?: JiraAssessment | null;
   qa_plan?: QaCheck[] | null;
+  verification?: { status: "done" | "unavailable" | "skipped_large_diff"; checked: number; withheld: number } | null;
   pr_id: number;
   head_sha: string | null;
   status: "running" | "done" | "failed";

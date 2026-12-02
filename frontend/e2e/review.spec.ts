@@ -63,6 +63,7 @@ test("requests a review and submits an explicit finding decision", async ({ page
       project, permissions, activity: [], chat_enabled: true,
       reviews: [{
         id: 1, status: "done", head_sha: sha, summary: "The parser accepts empty input.",
+        verification: { status: "done", checked: 2, withheld: 1 },
         qa_plan: [{
           category: "Regression", scenario: "Upgrade a representative database.",
           expected: "Existing records remain readable.", paths: ["app/db.py"],
@@ -90,6 +91,7 @@ test("requests a review and submits an explicit finding decision", async ({ page
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
   await page.getByRole("radio", { name: "Light" }).click();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+  await expect(page.getByText("Verification checked 2 findings and withheld 1.")).toBeVisible();
   await page.getByText("Change impact", { exact: true }).click();
   await expect(page.getByText("Changed areas from the diff")).toBeVisible();
   await expect(page.getByText("Potential impact based on paths")).toBeVisible();

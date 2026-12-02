@@ -261,6 +261,7 @@ ADDED_COLUMNS = {
         "impact": "TEXT",
         "jira_assessment": "TEXT",
         "qa_plan": "TEXT",
+        "verification": "TEXT",
         "lease_owner": "TEXT",
         "lease_until": "INTEGER",
         "claude_auth": "TEXT",              # login | api_key

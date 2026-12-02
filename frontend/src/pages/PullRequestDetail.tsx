@@ -255,6 +255,15 @@ function ReviewSummary({ pr, latest }: { pr: PullRequest; latest: Review | undef
           ) : (
             <p className="prose-comment mt-1.5 text-sm leading-relaxed"><InlineCode text={latest.summary || "No summary."} /></p>
           )}
+          {latest.verification && (
+            <p className="mt-2 text-xs text-muted">
+              {latest.verification.status === "done"
+                ? `Verification checked ${latest.verification.checked} findings and withheld ${latest.verification.withheld}.`
+                : latest.verification.status === "skipped_large_diff"
+                  ? "Verification skipped because the diff exceeded its context limit."
+                  : "Independent verification unavailable. Original findings retained."}
+            </p>
+          )}
           {latest.status === "done" && latest.impact && <ImpactSummary impact={latest.impact} />}
           {latest.status === "done" && latest.jira_assessment && <JiraCriteria data={latest.jira_assessment} />}
           {latest.status === "done" && !!latest.qa_plan?.length && <QaPlan checks={latest.qa_plan} />}
