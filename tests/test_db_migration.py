@@ -39,3 +39,13 @@ def test_init_backfills_legacy_repos_and_preserves_local_views(monkeypatch, tmp_
     assert db.rows("SELECT user_id, pr_id, last_viewed_at FROM pr_views") == [
         {"user_id": 0, "pr_id": 1, "last_viewed_at": "2025-01-03T00:00:00Z"},
     ]
+
+
+def test_fresh_install_has_a_project_to_add_repos_to(client):
+    from tests.conftest import HEADERS
+
+    projects = client.get("/api/me").json()["projects"]
+    assert [p["name"] for p in projects] == ["Default"]
+    # Adding a repository without choosing a project uses it.
+    r = client.post("/api/repos", json={"repo": "not a repo"}, headers=HEADERS)
+    assert r.status_code == 400 and "owner/repo" in r.json()["detail"]
