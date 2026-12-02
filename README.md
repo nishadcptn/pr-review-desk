@@ -16,6 +16,7 @@ Run it on your own machine with the `gh` and `claude` logins you already have, o
 - **Projects.** Group repositories into projects, each with its own dashboard and settings. Pause a project, review only on request, or use a different model per project.
 - **For teams (optional).** Sign in with Auth0, Google, GitHub or any OpenID Connect provider. Give people a role per project (viewer, reviewer, approver, admin), and see who did what in the audit log. People who connect GitHub post comments and approvals as themselves.
 - **Subscription or API key.** Reviews use your Claude login, an Anthropic API key, or the login with the key as a fallback.
+- **Light and dark.** Follows your system, or pick a theme at the top right.
 - **Low API cost.** It polls GitHub with your login and fetches activity in batches, only for PRs that changed.
 
 ## Requirements
@@ -80,7 +81,7 @@ Use **Approve** on a PR's page. Pick or write a comment and it's submitted as an
 
 ### Projects
 
-Every repository belongs to a project. A fresh install, or an upgrade from a version without projects, starts with a **Default** project. Create more on the **Projects** page and pick one in the sidebar to see only its pull requests and charts.
+Every repository belongs to a project. A fresh install, or an upgrade from a version without projects, starts with a **Default** project. Create more on the **Projects** page and pick one next to the logo at the top to see only its pull requests and charts.
 
 On a project's page you can:
 

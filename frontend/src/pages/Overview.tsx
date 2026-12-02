@@ -69,11 +69,11 @@ export default function Overview() {
 
           <div className="mb-6 grid gap-6 lg:grid-cols-5">
             <Card className="p-5 lg:col-span-3">
-              <h2 className="mb-3 text-[15px] font-semibold">Review activity by day</h2>
+              <h2 className="mb-3 text-sm font-semibold tracking-tight">Review activity by day</h2>
               <DailyChart daily={data.charts.daily} />
             </Card>
             <Card className="p-5 lg:col-span-2">
-              <h2 className="text-[15px] font-semibold">Findings by severity</h2>
+              <h2 className="text-sm font-semibold tracking-tight">Findings by severity</h2>
               <p className="mb-3 text-[13px] text-muted">Everything Claude has found, except outdated findings</p>
               <StackedBar
                 empty="No findings yet."
@@ -83,7 +83,7 @@ export default function Overview() {
                   { key: "low", label: "Low", value: data.charts.severity.low ?? 0, className: "bg-low" },
                 ]}
               />
-              <h2 className="mt-6 text-[15px] font-semibold">Your decisions</h2>
+              <h2 className="mt-6 text-sm font-semibold tracking-tight">Your decisions</h2>
               <p className="mb-3 text-[13px] text-muted">What happened to those findings</p>
               <StackedBar
                 empty="No findings yet."
@@ -97,7 +97,7 @@ export default function Overview() {
           </div>
 
           <Card className="mb-6 p-5">
-            <h2 className="text-[15px] font-semibold">Waiting by repository</h2>
+            <h2 className="text-sm font-semibold tracking-tight">Waiting by repository</h2>
             <p className="mb-3 text-[13px] text-muted">Findings that need your decision. Click a repository to see its pull requests.</p>
             <RepoBars repos={data.charts.by_repo} />
           </Card>

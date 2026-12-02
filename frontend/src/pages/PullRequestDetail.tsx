@@ -567,7 +567,7 @@ function ActivitySection({ activity, newIds, url }: { activity: Activity[]; newI
     <Card className="mt-8">
       <div className="flex items-start justify-between gap-4 border-b border-border px-5 py-4">
         <div>
-          <h2 className="text-[15px] font-semibold">Activity on GitHub</h2>
+          <h2 className="text-sm font-semibold tracking-tight">Activity on GitHub</h2>
           <p className="mt-0.5 text-[13px] text-muted">
             {activity.length === 0
               ? "No reviews or comments yet."
