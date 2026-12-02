@@ -35,8 +35,18 @@ The server checks the configuration when it starts and stops with a clear messag
 ## 2. Start it
 
 ```sh
-docker compose up -d --build
+docker compose up -d
 docker compose logs -f
+```
+
+This uses the published image, `ghcr.io/nishadcptn/pr-reviewer` (for amd64 and arm64). To build it yourself from this folder, add `--build`.
+
+On first start the container installs Claude Code from npm into the data volume, which takes about a minute. Claude Code isn't open source, so it isn't included in the image. To pin a version, set `CLAUDE_CODE_VERSION` in `.env`; to use another copy, set `PRR_CLAUDE_BIN`.
+
+Each published image is scanned for known vulnerabilities and signed with a build provenance attestation. To check that an image was built from this repository:
+
+```sh
+gh attestation verify oci://ghcr.io/nishadcptn/pr-reviewer:latest --owner nishadcptn
 ```
 
 It listens on `127.0.0.1:8484` of the server. Point your reverse proxy at it. With Caddy:
@@ -146,8 +156,11 @@ Reviews run with the API key are marked **API key** in the dashboard.
 
 ```sh
 git pull
-docker compose up -d --build
+docker compose pull
+docker compose up -d
 ```
+
+Release images are tagged with their version (`0.1.2`, `0.1`) as well as `latest`. To stay on one version, set `image: ghcr.io/nishadcptn/pr-reviewer:0.1.2` in `docker-compose.yml`.
 
 The database upgrades itself on start. Everything is in the `pr-reviewer-data` volume: back it up, for example with `docker run --rm -v pr-reviewer_pr-reviewer-data:/data -v "$PWD":/backup alpine tar czf /backup/pr-reviewer.tgz /data`.
 
