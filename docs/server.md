@@ -1,0 +1,153 @@
+# Running PR Reviewer on a server
+
+On your own machine, PR Reviewer needs no login: run it and open http://127.0.0.1:8484. This guide is for running it on a server for a team, with sign-in, projects and roles.
+
+## What you need
+
+- A server with Docker, and a domain name for it (for example `reviewer.example.com`).
+- An HTTPS reverse proxy in front: Caddy, nginx, Traefik or a cloud load balancer.
+- A GitHub account for the service (see [The service's GitHub account](#the-services-github-account)).
+- An Anthropic API key, or a Claude login (see [Claude](#claude)).
+- At least one sign-in provider: Auth0, Google, GitHub or another OpenID Connect provider.
+
+## 1. Configure
+
+```sh
+git clone https://github.com/nishadcptn/pr-reviewer.git
+cd pr-reviewer
+cp .env.example .env
+```
+
+Edit `.env`. At minimum:
+
+| Variable | Value |
+| --- | --- |
+| `PRR_PUBLIC_URL` | The HTTPS address people will open, e.g. `https://reviewer.example.com` |
+| `PRR_AUTH` | `on` |
+| `PRR_SECRET_KEY` | Output of `openssl rand -hex 32`. Keep it secret and keep it the same: changing it signs everyone out and disconnects their GitHub accounts. |
+| `PRR_ADMIN_EMAILS` | Your email address. Administrators can add everyone else. |
+| A provider | See [Sign-in providers](#sign-in-providers) |
+| `GH_TOKEN` | The service's GitHub token |
+| `PRR_CLAUDE_AUTH`, `ANTHROPIC_API_KEY` | `api_key` and your key |
+
+The server checks the configuration when it starts and stops with a clear message if something is missing.
+
+## 2. Start it
+
+```sh
+docker compose up -d --build
+docker compose logs -f
+```
+
+It listens on `127.0.0.1:8484` of the server. Point your reverse proxy at it. With Caddy:
+
+```
+reviewer.example.com {
+    reverse_proxy 127.0.0.1:8484
+}
+```
+
+With nginx, pass the original host name, because the dashboard refuses requests for unknown host names:
+
+```nginx
+location / {
+    proxy_pass http://127.0.0.1:8484;
+    proxy_set_header Host $host;
+}
+```
+
+Open your address, sign in with an email from `PRR_ADMIN_EMAILS`, and you're an administrator.
+
+## 3. Set up projects and people
+
+1. **Projects**: create one per team or product, and add repositories to each.
+2. **Users**: add people by email. They sign in with any configured provider using that verified address. Or set `PRR_ALLOWED_EMAIL_DOMAINS=example.com` so anyone at your company can sign in; they get no access until you give them a role.
+3. On each project's page, give people a role:
+
+| Role | Can |
+| --- | --- |
+| Viewer | See pull requests, findings and charts |
+| Reviewer | Also decline and restore findings, request reviews |
+| Approver | Also post comments and approve pull requests on GitHub |
+| Admin | Also change the project's settings, repositories and members |
+
+Administrators can do everything in every project. A project can turn roles off, so that everyone who can sign in may post in it (only administrators can do this).
+
+Every sign-in, comment, approval, decline and change is recorded in the **Audit log**.
+
+## Sign-in providers
+
+Each provider needs a callback URL: `<PRR_PUBLIC_URL>/api/auth/callback/<provider>`. You can enable several; the sign-in page shows a button for each.
+
+### Auth0
+
+Create a **Regular Web Application**. Allowed Callback URLs: `https://reviewer.example.com/api/auth/callback/auth0`. Then set `PRR_AUTH0_DOMAIN` (e.g. `your-tenant.us.auth0.com`), `PRR_AUTH0_CLIENT_ID` and `PRR_AUTH0_CLIENT_SECRET`.
+
+### Google
+
+In Google Cloud Console, create an **OAuth client ID** of type *Web application*. Authorized redirect URI: `https://reviewer.example.com/api/auth/callback/google`. Set `PRR_GOOGLE_CLIENT_ID` and `PRR_GOOGLE_CLIENT_SECRET`.
+
+### GitHub
+
+GitHub sign-in can also let people **post comments and approvals as themselves** instead of from the service's account. Create one of these:
+
+- **A GitHub App (recommended).** It only gets access to the repositories it's installed on.
+  - Callback URL: `https://reviewer.example.com/api/auth/callback/github`
+  - Turn on *Expire user authorization tokens*.
+  - Permissions: Pull requests **read and write**, Contents **read**, and under Account permissions, Email addresses **read**.
+  - Install it on your organization, for the repositories you watch.
+- **An OAuth App.** Simpler, but posting needs the `repo` scope, which covers every repository the person can access.
+  - Callback URL: same as above.
+
+Set `PRR_GITHUB_CLIENT_ID` and `PRR_GITHUB_CLIENT_SECRET`. People who sign in with another provider can connect GitHub on their **Account** page.
+
+### Any other OpenID Connect provider
+
+Okta, Keycloak, Microsoft Entra ID and others: set `PRR_OIDC_ISSUER` (the issuer URL, which serves `/.well-known/openid-configuration`), `PRR_OIDC_CLIENT_ID`, `PRR_OIDC_CLIENT_SECRET`, and optionally `PRR_OIDC_NAME` for the button label. Callback: `.../api/auth/callback/oidc`.
+
+## The service's GitHub account
+
+The service polls GitHub and checks out pull requests with `GH_TOKEN`. It also posts comments and approvals for people who haven't connected their own GitHub account, adding "Posted by <name> with PR Reviewer" to each.
+
+Use a dedicated account (a "bot" or machine user) rather than a person's, and give it a **fine-grained personal access token** with, on the repositories you'll watch:
+
+- Contents: read
+- Pull requests: read and write
+- Metadata: read
+
+GitHub counts an approval from this account as the bot's approval. If your branch rules need approvals from real people, turn on **Approvals from people's own GitHub accounts** for that project.
+
+## Claude
+
+`PRR_CLAUDE_AUTH` chooses how reviews are paid for:
+
+| Value | Uses |
+| --- | --- |
+| `api_key` | `ANTHROPIC_API_KEY`. Billed per use. The right choice for a server. |
+| `login` | Claude Code's own login (a Claude subscription). |
+| `auto` | The login first, then the API key if that fails, for example at a usage limit. |
+
+To use a Claude login in Docker, log in on the host with `claude`, then mount the credentials file into the container (add to `docker-compose.yml`):
+
+```yaml
+    volumes:
+      - pr-reviewer-data:/data
+      - ~/.claude/.credentials.json:/home/app/.claude/.credentials.json:ro
+```
+
+Check that your Claude plan's terms allow it before running reviews for a team on one person's subscription. An API key, or a Claude Team or Enterprise plan, is the safe choice.
+
+Reviews run with the API key are marked **API key** in the dashboard.
+
+## Upgrading and backups
+
+```sh
+git pull
+docker compose up -d --build
+```
+
+The database upgrades itself on start. Everything is in the `pr-reviewer-data` volume: back it up, for example with `docker run --rm -v pr-reviewer_pr-reviewer-data:/data -v "$PWD":/backup alpine tar czf /backup/pr-reviewer.tgz /data`.
+
+## Without Docker
+
+Set the same variables in the environment and run `uv run pr-reviewer` as for a local install, with `gh`, `git` and Claude Code on the `PATH`. Keep `PRR_HOST=127.0.0.1` and put the reverse proxy in front.

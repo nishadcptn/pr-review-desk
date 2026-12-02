@@ -1,0 +1,17 @@
+# Runs PR Reviewer on port 8484 of this machine. Put an HTTPS reverse proxy in front
+# (Caddy, nginx, Traefik, a cloud load balancer) and set PRR_PUBLIC_URL to its address.
+# See docs/server.md.
+services:
+  pr-reviewer:
+    build: .
+    image: pr-reviewer
+    restart: unless-stopped
+    env_file: .env
+    ports:
+      # Only reachable from this machine; the reverse proxy forwards to it.
+      - "127.0.0.1:8484:8484"
+    volumes:
+      - pr-reviewer-data:/data
+
+volumes:
+  pr-reviewer-data:
