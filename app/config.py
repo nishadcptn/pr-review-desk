@@ -88,6 +88,8 @@ JIRA_CRITERIA_FIELD = os.environ.get("PRR_JIRA_CRITERIA_FIELD", "").strip()
 JIRA_AI = _flag("PRR_JIRA_AI")
 
 PR_CHAT_ENABLED = _flag("PRR_PR_CHAT")
+REVIEW_VERIFY_PROVIDER = os.environ.get("PRR_REVIEW_VERIFY_PROVIDER", "").strip().lower()
+REVIEW_VERIFY_MODEL = os.environ.get("PRR_REVIEW_VERIFY_MODEL", "").strip()
 REVIEW_PROVIDER = os.environ.get("PRR_REVIEW_PROVIDER", "claude").strip().lower()
 OPENAI_API_KEY = os.environ.get("PRR_OPENAI_API_KEY") or os.environ.get("OPENAI_API_KEY", "")
 GEMINI_API_KEY = os.environ.get("PRR_GEMINI_API_KEY") or os.environ.get("GEMINI_API_KEY", "")
@@ -119,17 +121,19 @@ def problems() -> list[str]:
     errors = jira.configuration_problems()
     if not 1 <= REVIEW_WORKERS <= 8:
         errors.append("PRR_REVIEW_WORKERS must be between 1 and 8")
+    if REVIEW_VERIFY_PROVIDER and REVIEW_VERIFY_PROVIDER not in PROVIDERS:
+        errors.append(f"PRR_REVIEW_VERIFY_PROVIDER must be one of: {', '.join(sorted(PROVIDERS))}")
     if REVIEW_PROVIDER not in PROVIDERS:
         errors.append(f"PRR_REVIEW_PROVIDER must be one of: {', '.join(sorted(PROVIDERS))}")
-    if REVIEW_PROVIDER == "claude" and CLAUDE_AUTH not in ("login", "api_key", "auto"):
+    if "claude" in (REVIEW_PROVIDER, REVIEW_VERIFY_PROVIDER) and CLAUDE_AUTH not in ("login", "api_key", "auto"):
         errors.append("PRR_CLAUDE_AUTH must be login, api_key or auto")
-    if REVIEW_PROVIDER == "claude" and CLAUDE_AUTH in ("api_key", "auto") and not ANTHROPIC_API_KEY:
+    if "claude" in (REVIEW_PROVIDER, REVIEW_VERIFY_PROVIDER) and CLAUDE_AUTH in ("api_key", "auto") and not ANTHROPIC_API_KEY:
         errors.append(f"PRR_CLAUDE_AUTH={CLAUDE_AUTH} needs ANTHROPIC_API_KEY (or PRR_ANTHROPIC_API_KEY)")
-    if REVIEW_PROVIDER == "codex" and not OPENAI_API_KEY:
+    if "codex" in (REVIEW_PROVIDER, REVIEW_VERIFY_PROVIDER) and not OPENAI_API_KEY:
         errors.append("PRR_REVIEW_PROVIDER=codex needs PRR_OPENAI_API_KEY (or OPENAI_API_KEY)")
-    if REVIEW_PROVIDER == "gemini" and not GEMINI_API_KEY:
+    if "gemini" in (REVIEW_PROVIDER, REVIEW_VERIFY_PROVIDER) and not GEMINI_API_KEY:
         errors.append("PRR_REVIEW_PROVIDER=gemini needs PRR_GEMINI_API_KEY (or GEMINI_API_KEY)")
-    if REVIEW_PROVIDER == "ollama" and not (
+    if "ollama" in (REVIEW_PROVIDER, REVIEW_VERIFY_PROVIDER) and not (
         OLLAMA_PORT.isascii() and OLLAMA_PORT.isdecimal() and len(OLLAMA_PORT) <= 5
         and 1 <= int(OLLAMA_PORT) <= 65535
     ):

@@ -622,6 +622,7 @@ async def get_pr(request: Request, pr_id: int):
         jira_data = json.loads(review["jira_assessment"]) if review["jira_assessment"] else None
         review["jira_assessment"] = jira.visible(jira_data, project["id"])
         review["qa_plan"] = json.loads(review["qa_plan"]) if review["qa_plan"] else None
+        review["verification"] = json.loads(review["verification"]) if review["verification"] else None
     pr["last_viewed_at"] = pr.pop("my_last_viewed_at")
     return {
         "pr": _pr_out(pr),
