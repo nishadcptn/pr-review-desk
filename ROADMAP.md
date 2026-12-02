@@ -12,8 +12,8 @@ Feature PRs target `release/roadmap-v1`; final release requires maintainer revie
 - [x] Configurable review rules — Merged
 - [x] Finding lifecycle and incremental reviews — Merged
 - [x] Contextual PR chat — Merged
-- [ ] Durable jobs and bounded concurrency — In Progress
-- [ ] Paginated inbox and filters
+- [x] Durable jobs and bounded concurrency — Merged
+- [ ] Paginated inbox and filters — In Progress
 - [ ] Persistent review feedback
 - [ ] Risk and impact analysis
 - [ ] Jira acceptance criteria

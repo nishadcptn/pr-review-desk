@@ -482,12 +482,35 @@ async def delete_repo(request: Request, repo_id: int):
 
 # ---------------------------------------------------------------- pull requests
 
+INBOX_FILTERS = {
+    "all": "1 = 1",
+    "pending": "EXISTS (SELECT 1 FROM findings WHERE pr_id = p.id AND status = 'pending')",
+    "review": NEW_REVIEW,
+    "activity": f"({UNSEEN_ACTIVITY}) > 0",
+    "approved": "json_array_length(COALESCE(p.approved_by, '[]')) > 0 AND NOT p.merged",
+    "changes": "json_array_length(COALESCE(p.changes_requested_by, '[]')) > 0",
+    "merged": "p.merged = 1",
+}
+INBOX_SORTS = {
+    "updated": "p.updated_at DESC, p.id DESC",
+    "oldest": "p.updated_at ASC, p.id ASC",
+    "title": "p.title COLLATE NOCASE ASC, p.id ASC",
+}
+
+
 @app.get("/api/prs")
 async def list_prs(
     request: Request,
     project_id: int | None = None,
     repo_id: int | None = None,
     state: Literal["open", "closed", "all"] = "open",
+    page: int | None = Query(default=None, ge=1, le=100_000),
+    page_size: int = Query(default=30, ge=1, le=100),
+    q: str = Query(default="", max_length=200),
+    author: str = Query(default="", max_length=100),
+    filter: Literal["all", "pending", "review", "activity", "approved", "changes", "merged"] = "all",
+    review_status: Literal["new", "queued", "reviewing", "done", "failed", "skipped"] | None = None,
+    sort: Literal["updated", "oldest", "title"] = "updated",
 ):
     user = current(request)
     where, params = [f"r.project_id IN {in_list(scope_ids(user, project_id))}"], _viewer(user)
@@ -497,21 +520,55 @@ async def list_prs(
     if state != "all":
         where.append("p.state = :state")
         params["state"] = state
+
+    authors = []
+    if page is not None:
+        authors = db.rows(
+            "SELECT p.author, COUNT(*) AS count FROM pull_requests p JOIN repos r ON r.id = p.repo_id "
+            f"WHERE {' AND '.join(where)} AND p.author IS NOT NULL AND p.author != '' "
+            "GROUP BY p.author ORDER BY count DESC, p.author COLLATE NOCASE LIMIT 1000", params,
+        )
+    if q.strip():
+        where.append(
+            "instr(lower(p.title || ' ' || r.full_name || ' #' || p.number || ' ' || COALESCE(p.author, '')), "
+            "lower(:query)) > 0"
+        )
+        params["query"] = q.strip()
+    if author:
+        where.append("p.author = :author COLLATE NOCASE")
+        params["author"] = author
+    if review_status:
+        where.append("p.review_status = :review_status")
+        params["review_status"] = review_status
+    where.append(INBOX_FILTERS[filter])
+    order = INBOX_SORTS[sort]
+    params["limit"] = page_size + 1 if page is not None else 500
+    params["offset"] = ((page or 1) - 1) * page_size
     prs = db.rows(
         f"""
-        SELECT p.*, r.full_name, r.project_id, {PENDING_COUNTS}, {UNSEEN_ACTIVITY} AS new_activity,
-               {NEW_REVIEW} AS new_review
-        FROM pull_requests p
-        JOIN repos r ON r.id = p.repo_id
+        WITH selected AS (
+            SELECT p.*, r.full_name, r.project_id
+            FROM pull_requests p JOIN repos r ON r.id = p.repo_id
+            WHERE {" AND ".join(where)}
+            ORDER BY {order}
+            LIMIT :limit OFFSET :offset
+        )
+        SELECT p.*, {PENDING_COUNTS}, {UNSEEN_ACTIVITY} AS new_activity, {NEW_REVIEW} AS new_review
+        FROM selected p
         LEFT JOIN findings f ON f.pr_id = p.id
-        WHERE {" AND ".join(where)}
         GROUP BY p.id
-        ORDER BY p.updated_at DESC
-        LIMIT 500
+        ORDER BY {order}
         """,
         params,
     )
-    return [_pr_out(pr) for pr in prs]
+    if page is None:
+        return [_pr_out(pr) for pr in prs]
+    return {
+        "items": [_pr_out(pr) for pr in prs[:page_size]],
+        "authors": authors,
+        "page": page,
+        "has_next": len(prs) > page_size,
+    }
 
 
 @app.get("/api/prs/{pr_id}")
