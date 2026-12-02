@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 from time import time
 from uuid import uuid4
 
-from . import config, db, github, jira, review_impact, review_providers, review_rules, reviewer
+from . import config, db, github, jira, qa_plan, review_impact, review_providers, review_rules, reviewer
 
 log = logging.getLogger("pr_reviewer")
 
@@ -367,6 +367,7 @@ class Service:
                 lines = github.commentable_lines(diff)
                 paths = github.changed_files(worktree, base_sha, head_sha)
                 impact = review_impact.analyze(paths)
+                proposed_checks = qa_plan.generate(paths, impact)
                 provider = review_providers.get_provider(config.REVIEW_PROVIDER)
                 prompt = reviewer.build_prompt(
                     full_name, live, diff, paths,
@@ -401,10 +402,11 @@ class Service:
                 )
                 conn.execute(
                     "UPDATE reviews SET status = 'done', lease_until = NULL, summary = ?, finding_count = ?, impact = ?, "
-                    "jira_assessment = ?, "
+                    "jira_assessment = ?, qa_plan = ?, "
                     "cost_usd = ?, duration_ms = ?, claude_auth = ?, finished_at = ? WHERE id = ?",
                     (result.summary, stored, json.dumps(impact),
-                     json.dumps(jira_assessment) if jira_assessment else None, result.cost_usd, result.duration_ms,
+                     json.dumps(jira_assessment) if jira_assessment else None, json.dumps(proposed_checks),
+                     result.cost_usd, result.duration_ms,
                      result.auth_mode, now(), review_id),
                 )
                 conn.execute(

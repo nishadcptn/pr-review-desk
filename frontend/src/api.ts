@@ -202,10 +202,18 @@ export interface JiraAssessment {
   assessment: string | null;
 }
 
+export interface QaCheck {
+  category: string;
+  scenario: string;
+  expected: string;
+  paths: string[];
+}
+
 export interface Review {
   id: number;
   impact?: ReviewImpact | null;
   jira_assessment?: JiraAssessment | null;
+  qa_plan?: QaCheck[] | null;
   pr_id: number;
   head_sha: string | null;
   status: "running" | "done" | "failed";

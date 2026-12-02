@@ -90,3 +90,8 @@
 
 - Task 14 merged through PR #34 at 62ed2482526bf94d49cad132ee09621e72ff5b22. Fourteen of 23 items merged.
 - Task 15 adds scoped Jira criteria and an opt-in AI assessment. Local validation passed 136 backend tests, Ruff, production build and five Chromium tests. Live Jira credentials were not used.
+
+## Task 16 continuation
+
+- Task 15 merged through PR #35 at d01fa7f61db1604b2ca068e96643709dadffd645. Fifteen of 23 items merged.
+- Task 16 generates proposed QA checks from changed paths and impact cues. 138 backend tests, Ruff, production build and five Chromium tests passed. The app does not execute the generated checks.
