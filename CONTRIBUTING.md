@@ -48,6 +48,8 @@ PRR_DATA_DIR=./data-dev PRR_PORT=8485 PRR_GH_BIN=/bin/false PRR_CLAUDE_BIN=/bin/
 | `app/db.py` | SQLite schema and helpers; new columns go in `ADDED_COLUMNS` so existing databases upgrade |
 | `frontend/src/` | React dashboard (Vite, Tailwind) |
 | `deploy/` | systemd user service and installer |
+| `site/` | The website at nishadcptn.github.io/pr-review-desk, published by `.github/workflows/pages.yml` |
+| `docs/images/` | Screenshots used by the README and the website, taken with made-up demo data |
 | `bin/pr-review-desk.js`, `package.json` | The `npx pr-review-desk` command: checks gh, Claude Code and uv, then starts the server with uv |
 | `bin/service.js` | Background mode for that command: systemd, launchd, or a plain background process |
 

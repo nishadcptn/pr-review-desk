@@ -1,16 +1,28 @@
 {
   "name": "pr-review-desk",
-  "version": "0.1.2",
-  "description": "Claude Code reviews your GitHub pull requests; you approve every comment before it's posted.",
+  "version": "0.1.3",
+  "description": "AI code review for GitHub pull requests with Claude Code. You approve every comment before it's posted. Self-hosted and open source.",
   "license": "MIT",
   "author": "Nishad CP",
-  "homepage": "https://github.com/nishadcptn/pr-review-desk#readme",
+  "homepage": "https://nishadcptn.github.io/pr-review-desk/",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/nishadcptn/pr-review-desk.git"
   },
   "bugs": "https://github.com/nishadcptn/pr-review-desk/issues",
-  "keywords": ["github", "code-review", "pull-requests", "claude-code", "ai-code-review"],
+  "keywords": [
+    "github",
+    "code-review",
+    "pull-requests",
+    "pull-request-review",
+    "ai-code-review",
+    "code-review-bot",
+    "claude",
+    "claude-code",
+    "self-hosted",
+    "dashboard",
+    "cli"
+  ],
   "bin": {
     "pr-review-desk": "bin/pr-review-desk.js"
   },
