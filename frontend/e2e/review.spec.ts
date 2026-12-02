@@ -20,6 +20,7 @@ test("presents a sign-in gate and preserves the return URL", async ({ page }) =>
 test("requests a review and submits an explicit finding decision", async ({ page }) => {
   let status = "pending";
   let review = "done";
+  let turns: object[] = [];
   await page.route("**/api/**", async (route) => {
     const request = route.request();
     const path = new URL(request.url()).pathname;
@@ -29,6 +30,14 @@ test("requests a review and submits an explicit finding decision", async ({ page
       service_github_user: "reviewer", projects: [project],
     } });
     if (path === "/api/status") return route.fulfill({ json: { gh_user: "reviewer", queued: 0 } });
+    if (path === "/api/prs/7/chat") {
+      if (request.method() === "GET") return route.fulfill({ json: turns });
+      expect(request.method()).toBe("POST");
+      expect(request.postDataJSON()).toEqual({ question: "What changed?" });
+      const turn = { id: 1, head_sha: sha, question: "What changed?", answer: "The parser handles empty input." };
+      turns = [turn];
+      return route.fulfill({ json: turn });
+    }
     if (path === "/api/prs/7/files") return route.fulfill({ json: {
       head_sha: sha, has_next: false,
       files: [{ path: "parser.py", status: "modified", patch: "@@ -1 +1,2 @@\n pass\n+return None" }],
@@ -51,7 +60,7 @@ test("requests a review and submits an explicit finding decision", async ({ page
         head_ref: "parse", base_ref: "main", head_sha: sha, review_status: review,
         approved_by: [], changes_requested_by: [],
       },
-      project, permissions, reviews: [], activity: [],
+      project, permissions, reviews: [], activity: [], chat_enabled: true,
       findings: [{
         id: 8, title: "Handle empty input", body: "Cover the empty case.", status, lifecycle: "persistent",
         severity: "medium", path: "parser.py", line: 2, in_diff: 1, head_sha: sha,
@@ -78,6 +87,16 @@ test("requests a review and submits an explicit finding decision", async ({ page
   await expect(page.getByRole("main")).toBeVisible();
   const result = await new AxeBuilder({ page }).include("main").withTags(["wcag2a"]).analyze();
   expect(result.violations.map(({ id }) => id)).toEqual([]);
+
+  await page.getByRole("button", { name: "Ask about this PR" }).click();
+  await page.getByLabel("Question", { exact: true }).fill("What changed?");
+  await page.getByRole("button", { name: "Ask", exact: true }).click();
+  const answer = page.getByText("The parser handles empty input.");
+  await expect(answer).toBeVisible();
+  await page.getByRole("radio", { name: "Dark" }).click();
+  await page.setViewportSize({ width: 390, height: 840 });
+  await expect(answer).toBeVisible();
+  await expect(page.locator("html")).toHaveCSS("color-scheme", "dark");
 
   await page.getByRole("button", { name: "Re-review" }).click();
   await expect(page.getByText("Review queued", { exact: true })).toBeVisible();

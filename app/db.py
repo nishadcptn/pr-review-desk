@@ -53,6 +53,18 @@ CREATE TABLE IF NOT EXISTS reviews (
     finished_at     TEXT
 );
 
+CREATE TABLE IF NOT EXISTS pr_chat_turns (
+    id          INTEGER PRIMARY KEY,
+    pr_id       INTEGER NOT NULL REFERENCES pull_requests(id) ON DELETE CASCADE,
+    project_id  INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    user_id     INTEGER REFERENCES users(id) ON DELETE CASCADE,
+    head_sha    TEXT NOT NULL,
+    question    TEXT NOT NULL,
+    answer      TEXT NOT NULL,
+    created_at  TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_pr_chat_scope ON pr_chat_turns(pr_id, project_id, user_id, id);
+
 CREATE TABLE IF NOT EXISTS findings (
     id              INTEGER PRIMARY KEY,
     pr_id           INTEGER NOT NULL REFERENCES pull_requests(id) ON DELETE CASCADE,

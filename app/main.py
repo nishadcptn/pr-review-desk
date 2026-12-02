@@ -14,7 +14,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import access, auth, config, db, github, manage
+from . import access, auth, config, db, github, manage, pr_chat, review_providers
 from .access import LOCAL_USER, User, audit, in_list, load_user, project_of, require, scope_ids
 from .review_rules import ReviewRules, for_api
 from .service import (
@@ -553,7 +553,42 @@ async def get_pr(request: Request, pr_id: int):
             "require_own_github": bool(project["require_own_github"]),
         },
         "permissions": access.permissions(user, project),
+        "chat_enabled": config.PR_CHAT_ENABLED and "triage" in access.permissions(user, project),
     }
+
+
+class AskPullRequest(BaseModel):
+    question: str = Field(min_length=1, max_length=2000)
+
+
+@app.get("/api/prs/{pr_id}/chat")
+def get_pr_chat(request: Request, pr_id: int):
+    user = current(request)
+    project_id = project_of("pr", pr_id)
+    require(user, project_id, "triage")
+    if not config.PR_CHAT_ENABLED:
+        raise HTTPException(404, "PR chat is disabled")
+    return pr_chat.history(pr_id, project_id, user.id)
+
+
+@app.post("/api/prs/{pr_id}/chat")
+def ask_pr_chat(request: Request, pr_id: int, body: AskPullRequest):
+    user = current(request)
+    project_id = project_of("pr", pr_id)
+    require(user, project_id, "triage")
+    if not config.PR_CHAT_ENABLED:
+        raise HTTPException(404, "PR chat is disabled")
+    question = body.question.strip()
+    if not question:
+        raise HTTPException(422, "Enter a question")
+    try:
+        return pr_chat.ask(pr_id, project_id, user, question)
+    except pr_chat.ChatBusy as error:
+        raise HTTPException(429, str(error)) from None
+    except pr_chat.SnapshotChanged as error:
+        raise HTTPException(409, str(error)) from None
+    except (github.GitHubError, review_providers.ReviewProviderError, ValueError, KeyError, TypeError):
+        raise HTTPException(502, "The review provider or GitHub could not answer") from None
 
 
 @app.get("/api/prs/{pr_id}/files")

@@ -60,3 +60,8 @@
 
 - Task 08 merged via PR #28 at c70bc2299aee191b2340b4adc0ac97164772413e. Eight of 23 items merged.
 - Task 09 links re-observed findings across snapshots, deduplicates within a review and preserves human decisions. Local validation passed 121 backend tests, Ruff and four Chromium tests with production build. The dashboard describes omitted findings as no longer reported.
+
+## Task 10 continuation
+
+- Task 09 merged through PR #29 at 7a64d3a9224c6853fec38ca71987a51ad2550f35. Nine of 23 items merged.
+- Task 10 adds opt-in contextual PR chat, private bounded history, and a provider interface for tool-free answers. 124 backend tests, Ruff, production build and four Chromium tests passed. Live provider credentials were not exercised.

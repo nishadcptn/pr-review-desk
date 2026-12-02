@@ -10,8 +10,8 @@ Feature PRs target `release/roadmap-v1`; final release requires maintainer revie
 - [x] Codex, Gemini and local adapters — Merged
 - [x] Frontend and E2E tests — Merged
 - [x] Configurable review rules — Merged
-- [ ] Finding lifecycle and incremental reviews — In Progress
-- [ ] Contextual PR chat
+- [x] Finding lifecycle and incremental reviews — Merged
+- [ ] Contextual PR chat — In Progress
 - [ ] Durable jobs and bounded concurrency
 - [ ] Paginated inbox and filters
 - [ ] Persistent review feedback
