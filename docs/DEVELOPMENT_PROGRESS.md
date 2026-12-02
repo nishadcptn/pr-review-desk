@@ -7,3 +7,16 @@
 - Added coverage for duplicate page results and explicit state confirmation. Unknown GitHub states no longer close local PRs during polling or review startup.
 - Local validation on Python 3.12 and Node.js 24: 93 backend tests passed, frontend type-check and build passed, and npm audit found no vulnerabilities. GitHub CI uses Node.js 22 and runs the package and Docker checks.
 - Resume by confirming validation on the latest PR #20 revision. After merging to the integration branch, begin Task 02 and record the verified merge.
+
+## 2026-12-03 00:09 IST
+
+- Task 01 merged via PR #20 into release/roadmap-v1 at `d29febbfe0f420dd160e094b0f9f17d5b405155d`. 1 of 23 merged.
+- GitHub CI run 46942064029 passed all four jobs for head `c4d9606`, including Docker and its critical-vulnerability gate. A separate attempt failed fetching the uv image from GHCR and was queued for retry at merge time.
+- Local Ruff, backend import, npm package smoke test and locked Python runtime dependency audit passed alongside the earlier local checks. No UI or schema change.
+- Task 02 starts on `fix/idempotent-finding-decisions`. Decision writes need an atomic claim and safe reconciliation after ambiguous GitHub responses.
+
+## 2026-12-03 00:12 IST
+
+- Task 02 adds a durable SQLite claim for finding acceptance and transactional compare-and-set behavior for decline and restore. Explicit client rejection permits retry. Ambiguous outcomes can be reconciled from the original GitHub comment without reissuing the write.
+- 102 backend tests and Ruff passed, including restart recovery, audit idempotency and a dedicated SQLite migration test. CI to validate the merge candidate; confirm GitHub status before integration.
+- Continuation: after the Task 02 feature PR merges, use its merge commit as the base for Task 03. Verify review snapshots against the actual fetched head and both diff retrieval paths.

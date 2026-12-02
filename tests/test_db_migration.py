@@ -49,3 +49,17 @@ def test_fresh_install_has_a_project_to_add_repos_to(client):
     # Adding a repository without choosing a project uses it.
     r = client.post("/api/repos", json={"repo": "not a repo"}, headers=HEADERS)
     assert r.status_code == 400 and "owner/repo" in r.json()["detail"]
+
+
+def test_init_adds_finding_post_claims_to_an_existing_database():
+    with db.tx() as conn:
+        conn.execute("DROP TABLE finding_posts")
+
+    db.init()
+    db.init()
+
+    columns = db.rows("PRAGMA table_info(finding_posts)")
+    assert {c["name"] for c in columns} == {"finding_id", "marker", "body", "edited", "decided_by", "posted_as"}
+    foreign_key = db.row("PRAGMA foreign_key_list(finding_posts)")
+    assert foreign_key["table"] == "findings"
+    assert foreign_key["on_delete"] == "CASCADE"

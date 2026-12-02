@@ -2,8 +2,8 @@
 
 Feature PRs target `release/roadmap-v1`; final release requires maintainer review before merging to main. Check off items only after validated feature PRs merge.
 
-- [ ] Open PR pagination and safe reconciliation — Awaiting CI ([PR #20](https://github.com/nishadcptn/pr-review-desk/pull/20))
-- [ ] Concurrency-safe finding decisions
+- [x] Open PR pagination and safe reconciliation — Merged ([PR #20](https://github.com/nishadcptn/pr-review-desk/pull/20))
+- [ ] Concurrency-safe finding decisions — Awaiting CI
 - [ ] Immutable commit snapshots
 - [ ] Integrated diff viewer
 - [ ] Provider-neutral AI architecture

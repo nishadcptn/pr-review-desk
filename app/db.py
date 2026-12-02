@@ -76,6 +76,16 @@ CREATE TABLE IF NOT EXISTS findings (
     decided_at      TEXT
 );
 
+-- A committed claim protects against duplicate external posts across workers and restarts.
+CREATE TABLE IF NOT EXISTS finding_posts (
+    finding_id      INTEGER PRIMARY KEY REFERENCES findings(id) ON DELETE CASCADE,
+    marker          TEXT NOT NULL,
+    body            TEXT NOT NULL,
+    edited          INTEGER NOT NULL,
+    decided_by      TEXT,
+    posted_as       TEXT
+);
+
 CREATE INDEX IF NOT EXISTS idx_findings_pr ON findings(pr_id, status);
 CREATE INDEX IF NOT EXISTS idx_reviews_pr ON reviews(pr_id);
 

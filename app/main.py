@@ -595,9 +595,10 @@ def accept(request: Request, finding_id: int, body: AcceptFinding):
     user = current(request)
     project = require(user, project_of("finding", finding_id), "post")
     poster = _poster(user, project)
-    finding = _decide(accept_finding, finding_id, body.body, poster)
-    audit(user, "finding.post", project_id=project["id"], pr_id=finding["pr_id"], finding_id=finding_id,
-          detail={"posted_as": poster.login, "edited": body.body is not None, "url": finding["comment_url"]})
+    finding, details = _decide(accept_finding, finding_id, body.body, poster)
+    if details is not None:
+        audit(user, "finding.post", project_id=project["id"], pr_id=finding["pr_id"], finding_id=finding_id,
+              detail=details)
     return finding
 
 
@@ -605,8 +606,9 @@ def accept(request: Request, finding_id: int, body: AcceptFinding):
 def decline(request: Request, finding_id: int):
     user = current(request)
     project = require(user, project_of("finding", finding_id), "triage")
-    finding = _decide(decline_finding, finding_id, user.label if config.AUTH_ENABLED else None)
-    audit(user, "finding.decline", project_id=project["id"], pr_id=finding["pr_id"], finding_id=finding_id)
+    finding, changed = _decide(decline_finding, finding_id, user.label if config.AUTH_ENABLED else None)
+    if changed:
+        audit(user, "finding.decline", project_id=project["id"], pr_id=finding["pr_id"], finding_id=finding_id)
     return finding
 
 
@@ -614,8 +616,9 @@ def decline(request: Request, finding_id: int):
 def restore(request: Request, finding_id: int):
     user = current(request)
     project = require(user, project_of("finding", finding_id), "triage")
-    finding = _decide(restore_finding, finding_id)
-    audit(user, "finding.restore", project_id=project["id"], pr_id=finding["pr_id"], finding_id=finding_id)
+    finding, changed = _decide(restore_finding, finding_id)
+    if changed:
+        audit(user, "finding.restore", project_id=project["id"], pr_id=finding["pr_id"], finding_id=finding_id)
     return finding
 
 
