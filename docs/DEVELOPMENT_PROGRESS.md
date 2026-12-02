@@ -32,3 +32,5 @@
 
 - Task 03 merged via PR #23 at c9b146c87977f23e4cbf810627ef6d48a067da8e. Three of 23 items merged.
 - The integrated diff viewer has paginated GitHub files, bounded patches, and inline finding annotations. 110 backend tests, Ruff and the frontend build passed. Complete source syntax highlighting and verify both themes, mobile layout and keyboard navigation before integration.
+
+- Task 04 syntax highlighting and headless Chromium component checks completed. Desktop light and mobile dark passed file navigation, pagination, inline annotations, keyboard opening, and layout checks. npm audit reported zero vulnerabilities.

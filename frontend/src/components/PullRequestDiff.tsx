@@ -2,6 +2,7 @@ import { useState } from "react";
 import { FileCode } from "lucide-react";
 import { useApi, type Finding, type PullRequest } from "../api";
 import { Button, Card, CardHeader, ErrorBanner, LoadingBlock, cx } from "./ui";
+import { highlightDiffLine } from "./diffSyntax";
 
 interface ChangedFile {
   path: string;
@@ -86,7 +87,7 @@ function Patch({ file, findings }: { file: ChangedFile; findings: Finding[] }) {
   return (
     <div tabIndex={0} role="region" aria-label={`Diff for ${file.path}`}
       className="max-h-[32rem] overflow-auto rounded-lg border border-border bg-subtle">
-      <pre className="min-w-max p-3 text-xs leading-6">
+      <pre className="pr-diff min-w-max p-3 text-xs leading-6">
         {file.patch?.split("\n").map((line, index) => {
           const hunk = line.match(/^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/);
           if (hunk) newLine = Number(hunk[1]);
@@ -96,8 +97,8 @@ function Patch({ file, findings }: { file: ChangedFile; findings: Finding[] }) {
           const matches = added && number !== null ? findingsByLine.get(number) : undefined;
           return (
             <span key={index} className="block">
-              <span className={cx("block px-2", added && "text-success", removed && "text-high", hunk && "text-accent")}>
-                <span className="mr-3 inline-block w-10 text-right text-muted">{number ?? ""}</span>{line}
+              <span className={cx("block px-2", added && "text-ok", removed && "text-high", hunk && "text-accent")}>
+                <span className="mr-3 inline-block w-10 text-right text-muted">{number ?? ""}</span>{hunk || !(added || removed || line.startsWith(" ")) ? line : <>{line[0]}{highlightDiffLine(file.path, line.slice(1))}</>}
               </span>
               {matches?.map((finding) => (
                 <span key={finding.id} className="block whitespace-pre-wrap border-l-2 border-accent px-3 font-sans">
