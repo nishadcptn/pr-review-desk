@@ -45,3 +45,8 @@
 - Task 05 merged through PR #25 at df8f6cc3bde15ed1d4d54d8ca7f81cb3a515eaa3. Five of 23 items merged.
 - Task 06 adds opt-in Codex, Gemini and local Ollama adapters. Validate against mocked requests and response fixtures without sending repository data or incurring API charges.
 - Local validation passed 116 backend tests, Ruff, application import, and entrypoint shell syntax. Live provider authentication and model access were not exercised.
+
+## Task 07 continuation
+
+- Task 06 merged through PR #26 at 735c0c57cface235874b221c7433b61d91230150. Six of 23 items merged.
+- Task 07 adds Playwright coverage of the production dashboard and CI wiring. Two Chromium tests, the production build, 116 backend tests and npm audit passed locally. Browser tests use mocked API responses.

@@ -34,6 +34,17 @@ To work on the dashboard without GitHub or Claude, point the CLIs at a command t
 PRR_DATA_DIR=./data-dev PRR_PORT=8485 PRR_GH_BIN=/bin/false PRR_CLAUDE_BIN=/bin/false uv run pr-reviewer
 ```
 
+## Frontend browser tests
+
+Run from `frontend/` after `npm ci`:
+
+```sh
+npx playwright install chromium
+npm run test:e2e
+```
+
+The suite builds the dashboard, starts a local preview, and supplies deterministic API responses in Chromium. It needs no GitHub or AI credentials. Set `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` to use an existing Chromium installation. Failed tests retain traces under `frontend/test-results/`.
+
 ## Project layout
 
 | Path | What's there |
