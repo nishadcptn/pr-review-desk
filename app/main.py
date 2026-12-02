@@ -8,8 +8,9 @@ import sqlite3
 from contextlib import asynccontextmanager
 from typing import Literal
 
-from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse, HTMLResponse
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.middleware.trustedhost import TrustedHostMiddleware
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -31,6 +32,27 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="PR Reviewer", lifespan=lifespan)
+
+# The dashboard has no login, so it must not be usable from other web pages:
+# - Only answer requests addressed to an allowed host name (blocks DNS rebinding).
+# - Require a custom header on every request that changes something. Browsers won't let
+#   another site add it to a cross-site request, so a page you visit can't make them.
+WRITE_HEADER = "x-pr-reviewer"
+SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
+
+
+@app.middleware("http")
+async def require_write_header(request: Request, call_next):
+    if (
+        request.method not in SAFE_METHODS
+        and request.url.path.startswith("/api/")
+        and request.headers.get(WRITE_HEADER) != "1"
+    ):
+        return JSONResponse({"detail": f"Missing {WRITE_HEADER} header"}, status_code=403)
+    return await call_next(request)
+
+
+app.add_middleware(TrustedHostMiddleware, allowed_hosts=config.ALLOWED_HOSTS)
 
 SEVERITY_ORDER = "CASE f.severity WHEN 'high' THEN 0 WHEN 'medium' THEN 1 ELSE 2 END"
 

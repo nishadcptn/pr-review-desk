@@ -176,7 +176,8 @@ export class ApiError extends Error {}
 export async function api<T>(path: string, init?: { method?: string; body?: unknown }): Promise<T> {
   const res = await fetch(`/api${path}`, {
     method: init?.method ?? "GET",
-    headers: init?.body !== undefined ? { "Content-Type": "application/json" } : undefined,
+    // The server refuses changes without X-PR-Reviewer, so other web pages can't make them.
+    headers: { "X-PR-Reviewer": "1", ...(init?.body !== undefined ? { "Content-Type": "application/json" } : {}) },
     body: init?.body !== undefined ? JSON.stringify(init.body) : undefined,
   });
   if (!res.ok) {

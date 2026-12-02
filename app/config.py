@@ -17,6 +17,13 @@ FRONTEND_DIST = BASE_DIR / "frontend" / "dist"
 
 HOST = os.environ.get("PRR_HOST", "127.0.0.1")
 PORT = int(os.environ.get("PRR_PORT", "8484"))
+# Host names the dashboard may be reached by. Requests for any other Host are refused,
+# which stops DNS-rebinding attacks from a web page you visit. Comma-separated.
+ALLOWED_HOSTS = [
+    h.strip()
+    for h in os.environ.get("PRR_ALLOWED_HOSTS", "127.0.0.1,localhost").split(",")
+    if h.strip()
+]
 
 GH_BIN = os.environ.get("PRR_GH_BIN") or shutil.which("gh") or "gh"
 GIT_BIN = os.environ.get("PRR_GIT_BIN") or shutil.which("git") or "git"
