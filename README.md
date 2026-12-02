@@ -40,6 +40,19 @@ npx pr-review-desk
 
 It checks that `gh` and Claude Code are logged in, starts the dashboard at http://127.0.0.1:8484 and opens it in your browser. Add a repository on the **Repositories** page. Press Ctrl+C to stop it.
 
+To keep it running in the background, and start it again whenever you log in:
+
+```sh
+npx pr-review-desk start       # run in the background
+npx pr-review-desk status      # is it running, and is it answering?
+npx pr-review-desk logs -f     # follow the logs (Ctrl+C stops following, not the server)
+npx pr-review-desk restart
+npx pr-review-desk stop        # stop; it stays stopped until you start it again
+npx pr-review-desk uninstall   # remove the background service; your data is kept
+```
+
+On Linux this is a systemd user service and on macOS a launchd agent. Elsewhere it runs as a plain background process, which doesn't start again after a reboot. `start` remembers `--port`, `--data-dir` and the `PRR_*` settings you run it with; to change them, run `start` again with the new ones. To update, run `npx pr-review-desk@latest start`.
+
 The first run takes a minute: [uv](https://docs.astral.sh/uv/) installs the right Python version and the server's packages. If you don't have uv, install it first with `curl -LsSf https://astral.sh/uv/install.sh | sh` (or `brew install uv`).
 
 ```sh
