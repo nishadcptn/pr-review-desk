@@ -16,7 +16,7 @@ export default function Login({ config }: { config: AuthConfig }) {
     <div className="flex min-h-screen items-center justify-center bg-bg px-4">
       <Card className="w-full max-w-sm p-7">
         <div className="mb-6 flex items-center gap-2.5">
-          <div className="flex size-9 items-center justify-center rounded-lg bg-accent text-white shadow-sm">
+          <div className="flex size-9 items-center justify-center rounded-md bg-fg text-inverse">
             <GitPullRequest className="size-5" />
           </div>
           <div>

@@ -15,12 +15,13 @@ type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
   icon?: ReactNode;
 };
 
+// Primary actions are the inverse of the page (black on light, white on dark); everything else is quiet.
 const BUTTON_VARIANTS = {
-  primary: "bg-accent text-white hover:brightness-110 shadow-sm",
-  secondary: "bg-panel text-fg border border-border hover:bg-subtle shadow-sm",
+  primary: "bg-fg text-inverse hover:bg-fg/85",
+  secondary: "bg-panel text-fg border border-border hover:bg-subtle hover:border-border-strong",
   ghost: "text-muted hover:text-fg hover:bg-subtle",
   danger: "bg-panel text-high border border-border hover:bg-high-soft hover:border-high/40",
-  success: "bg-ok text-white hover:brightness-110 shadow-sm",
+  success: "bg-fg text-inverse hover:bg-fg/85",
 };
 
 export function Button({ variant = "secondary", size = "md", loading, icon, className, children, disabled, ...rest }: ButtonProps) {
@@ -29,9 +30,9 @@ export function Button({ variant = "secondary", size = "md", loading, icon, clas
       {...rest}
       disabled={disabled || loading}
       className={cx(
-        "inline-flex items-center justify-center gap-1.5 rounded-lg font-medium transition whitespace-nowrap",
-        "disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent",
-        size === "sm" ? "h-8 px-2.5 text-[13px]" : "h-9 px-3.5 text-sm",
+        "inline-flex items-center justify-center gap-1.5 rounded-md font-medium transition-colors whitespace-nowrap",
+        "disabled:opacity-40 disabled:cursor-not-allowed",
+        size === "sm" ? "h-8 px-3 text-[13px]" : "h-9 px-4 text-sm",
         BUTTON_VARIANTS[variant],
         className,
       )}
@@ -45,14 +46,14 @@ export function Button({ variant = "secondary", size = "md", loading, icon, clas
 // ------------------------------------------------------------------ Card / layout
 
 export function Card({ className, children }: { className?: string; children: ReactNode }) {
-  return <div className={cx("rounded-xl border border-border bg-panel shadow-[0_1px_2px_rgba(16,24,40,0.04)]", className)}>{children}</div>;
+  return <div className={cx("rounded-lg border border-border bg-panel", className)}>{children}</div>;
 }
 
 export function CardHeader({ title, description, action }: { title: ReactNode; description?: ReactNode; action?: ReactNode }) {
   return (
-    <div className="flex items-start justify-between gap-4 border-b border-border px-5 py-4">
+    <div className="flex items-start justify-between gap-4 border-b border-border px-5 py-3.5">
       <div className="min-w-0">
-        <h2 className="text-[15px] font-semibold">{title}</h2>
+        <h2 className="text-sm font-semibold tracking-tight">{title}</h2>
         {description && <p className="mt-0.5 text-[13px] text-muted">{description}</p>}
       </div>
       {action}
@@ -62,10 +63,10 @@ export function CardHeader({ title, description, action }: { title: ReactNode; d
 
 export function PageHeader({ title, description, actions }: { title: ReactNode; description?: ReactNode; actions?: ReactNode }) {
   return (
-    <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
+    <div className="mb-8 flex flex-wrap items-end justify-between gap-4">
       <div className="min-w-0">
-        <h1 className="text-[22px] font-semibold tracking-tight">{title}</h1>
-        {description && <p className="mt-1 text-sm text-muted">{description}</p>}
+        <h1 className="text-[28px] leading-tight font-semibold tracking-[-0.03em]">{title}</h1>
+        {description && <p className="mt-1.5 max-w-2xl text-sm text-muted">{description}</p>}
       </div>
       {actions && <div className="flex items-center gap-2">{actions}</div>}
     </div>
@@ -75,7 +76,7 @@ export function PageHeader({ title, description, actions }: { title: ReactNode; 
 export function EmptyState({ icon, title, children }: { icon: ReactNode; title: string; children?: ReactNode }) {
   return (
     <div className="flex flex-col items-center justify-center px-6 py-14 text-center">
-      <div className="mb-3 flex size-11 items-center justify-center rounded-full bg-subtle text-muted">{icon}</div>
+      <div className="mb-3 flex size-10 items-center justify-center rounded-md border border-border text-muted">{icon}</div>
       <p className="font-medium">{title}</p>
       {children && <div className="mt-1 max-w-sm text-sm text-muted">{children}</div>}
     </div>
@@ -96,7 +97,7 @@ export function LoadingBlock() {
 
 export function ErrorBanner({ children }: { children: ReactNode }) {
   return (
-    <div className="mb-4 flex items-start gap-2 rounded-lg border border-high/30 bg-high-soft px-3.5 py-2.5 text-sm text-high">
+    <div className="mb-4 flex items-start gap-2 rounded-md border border-high/30 bg-high-soft px-3.5 py-2.5 text-sm text-high">
       <CircleAlert className="mt-0.5 size-4 shrink-0" />
       <div className="min-w-0 break-words">{children}</div>
     </div>
@@ -107,7 +108,7 @@ export function ErrorBanner({ children }: { children: ReactNode }) {
 
 export function Badge({ className, children }: { className?: string; children: ReactNode }) {
   return (
-    <span className={cx("inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-xs font-medium whitespace-nowrap", className)}>
+    <span className={cx("inline-flex h-5 items-center gap-1 rounded-full px-2 text-xs font-medium whitespace-nowrap", className)}>
       {children}
     </span>
   );
@@ -140,7 +141,7 @@ export function SeverityCounts({ high, medium, low }: { high: number; medium: nu
           key={sev}
           title={`${n} pending ${sev}`}
           className={cx(
-            "inline-flex min-w-7 items-center justify-center gap-1 rounded-md px-1.5 py-0.5 text-xs font-semibold tabular-nums",
+            "inline-flex h-5 min-w-8 items-center justify-center gap-1 rounded-full px-2 text-xs font-medium tabular-nums",
             n ? SEVERITY_STYLES[sev] : "bg-subtle text-muted/60",
           )}
         >
@@ -151,22 +152,23 @@ export function SeverityCounts({ high, medium, low }: { high: number; medium: nu
   );
 }
 
-const REVIEW_STATUS: Record<ReviewStatus, { label: string; className: string }> = {
-  new: { label: "New", className: "bg-subtle text-muted" },
-  queued: { label: "Queued", className: "bg-subtle text-fg" },
-  reviewing: { label: "Reviewing", className: "bg-accent-soft text-accent" },
-  done: { label: "Reviewed", className: "bg-ok-soft text-ok" },
-  failed: { label: "Failed", className: "bg-high-soft text-high" },
-  skipped: { label: "Not reviewed", className: "bg-subtle text-muted" },
+// Review states as coloured dots with a label, like deployment states.
+const REVIEW_STATUS: Record<ReviewStatus, { label: string; dot: string }> = {
+  new: { label: "New", dot: "bg-muted/50" },
+  queued: { label: "Queued", dot: "bg-medium/60" },
+  reviewing: { label: "Reviewing", dot: "bg-medium animate-pulse" },
+  done: { label: "Reviewed", dot: "bg-ok" },
+  failed: { label: "Failed", dot: "bg-high" },
+  skipped: { label: "Not reviewed", dot: "bg-muted/40" },
 };
 
 export function ReviewStatusBadge({ status }: { status: ReviewStatus }) {
   const s = REVIEW_STATUS[status];
   return (
-    <Badge className={s.className}>
-      {status === "reviewing" && <LoaderCircle className="size-3 animate-spin" />}
+    <span className="inline-flex items-center gap-1.5 text-[13px] whitespace-nowrap text-muted">
+      <span className={cx("size-2 rounded-full", s.dot)} />
       {s.label}
-    </Badge>
+    </span>
   );
 }
 
@@ -182,11 +184,11 @@ export function Toggle({ checked, onChange, disabled, label }: { checked: boolea
       disabled={disabled}
       onClick={() => onChange(!checked)}
       className={cx(
-        "relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition disabled:opacity-50",
-        checked ? "bg-accent" : "bg-border",
+        "relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors disabled:opacity-40",
+        checked ? "border-fg bg-fg" : "border-border-strong bg-subtle",
       )}
     >
-      <span className={cx("inline-block size-4 rounded-full bg-white shadow transition", checked ? "translate-x-4.5" : "translate-x-0.5")} />
+      <span className={cx("inline-block size-3.5 rounded-full transition-transform", checked ? "translate-x-[18px] bg-inverse" : "translate-x-[2px] bg-panel shadow-sm")} />
     </button>
   );
 }
@@ -196,10 +198,17 @@ export function Toggle({ checked, onChange, disabled, label }: { checked: boolea
 export function Modal({ open, onClose, title, children }: { open: boolean; onClose: () => void; title: string; children: ReactNode }) {
   if (!open) return null;
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-[2px]" onMouseDown={onClose}>
-      <div className="w-full max-w-md rounded-xl border border-border bg-panel shadow-xl" onMouseDown={(e) => e.stopPropagation()}>
-        <div className="flex items-center justify-between border-b border-border px-5 py-3.5">
-          <h2 className="font-semibold">{title}</h2>
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" onMouseDown={onClose}>
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={title}
+        className="w-full max-w-md rounded-xl border border-border bg-panel shadow-[0_8px_30px_rgba(0,0,0,0.12)]"
+        onMouseDown={(e) => e.stopPropagation()}
+        onKeyDown={(e) => e.key === "Escape" && onClose()}
+      >
+        <div className="flex items-center justify-between px-5 pt-4 pb-1">
+          <h2 className="text-base font-semibold tracking-tight">{title}</h2>
           <button onClick={onClose} className="rounded-md p-1 text-muted hover:bg-subtle hover:text-fg" aria-label="Close">
             <X className="size-4" />
           </button>
@@ -229,7 +238,8 @@ export function ToastProvider({ children }: { children: ReactNode }) {
         {toasts.map((t) => (
           <div
             key={t.id}
-            className="pointer-events-auto flex items-start gap-2.5 rounded-lg border border-border bg-panel px-4 py-3 text-sm shadow-lg"
+            role="status"
+            className="pointer-events-auto flex items-start gap-2.5 rounded-lg border border-border bg-panel px-4 py-3 text-sm shadow-[0_8px_30px_rgba(0,0,0,0.12)]"
           >
             {t.kind === "success" ? (
               <CircleCheck className="mt-0.5 size-4 shrink-0 text-ok" />
@@ -249,12 +259,12 @@ export const useToast = () => useContext(ToastContext);
 // ------------------------------------------------------------------ Form bits
 
 export const inputClass =
-  "h-9 w-full rounded-lg border border-border bg-panel px-3 text-sm outline-none transition placeholder:text-muted/70 focus:border-accent focus:ring-3 focus:ring-accent/15";
+  "h-9 w-full rounded-md border border-border bg-panel px-3 text-sm outline-none transition-colors placeholder:text-muted/70 hover:border-border-strong focus:border-fg focus:ring-2 focus:ring-fg/10 disabled:opacity-60";
 
 export function Field({ label, hint, children }: { label: string; hint?: ReactNode; children: ReactNode }) {
   return (
     <label className="block">
-      <span className="mb-1.5 block text-sm font-medium">{label}</span>
+      <span className="mb-1.5 block text-[13px] font-medium text-muted">{label}</span>
       {children}
       {hint && <span className="mt-1.5 block text-[13px] text-muted">{hint}</span>}
     </label>
@@ -277,7 +287,7 @@ export function AuthorChip({ login, me, size = "sm" }: { login: string | null; m
       className={cx(
         "inline-flex max-w-full min-w-0 items-center gap-1.5 rounded-full border py-0.5 pr-2 pl-0.5 font-medium",
         size === "sm" ? "text-xs" : "text-[13px]",
-        mine ? "border-accent/30 bg-accent-soft text-accent" : "border-border bg-subtle text-fg",
+        mine ? "border-accent/30 bg-accent-soft text-accent" : "border-border bg-panel text-fg",
       )}
     >
       <Avatar login={login} className={size === "sm" ? "size-4" : "size-5"} />

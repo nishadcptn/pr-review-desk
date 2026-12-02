@@ -70,7 +70,7 @@ export default function Repositories() {
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
-                <tr className="border-b border-border text-left text-xs font-medium tracking-wide text-muted uppercase">
+                <tr className="border-b border-border bg-subtle/60 text-left text-[13px] text-muted">
                   <th className="px-5 py-3 font-medium">Repository</th>
                   {showProject && <th className="px-3 py-3 font-medium">Project</th>}
                   <th className="px-3 py-3 text-right font-medium">Open PRs</th>
