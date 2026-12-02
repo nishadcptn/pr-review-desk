@@ -4,8 +4,9 @@
 # Claude Code is not included: it isn't open source, so it isn't redistributed here. The
 # container installs it from npm on first start, into the data volume (docker-entrypoint.sh).
 
-# Base images. Dependabot proposes updates.
-FROM node:25-bookworm-slim AS node-base
+# Base images: Node.js LTS and the Python version the app is tested with. Dependabot proposes
+# patch updates; moving to a new Node.js LTS or Python version is done by hand.
+FROM node:26-bookworm-slim AS node-base
 FROM ghcr.io/astral-sh/uv:0.13.12 AS uv
 
 # Node.js with a current npm: the npm bundled with Node 22 carries packages with known vulnerabilities.
@@ -20,16 +21,17 @@ COPY frontend/ ./
 RUN npm run build
 
 
-FROM python:3.15-slim-bookworm
+FROM python:3.13-slim-bookworm
 
 # The GitHub CLI release to install. Its download is checked against the release's checksums.
 ARG GH_VERSION=2.106.0
 
-# Debian's security updates (the base image may not have them yet), git and certificates. pip and
+# Debian's security updates (the base image may not have them yet), git, certificates, and
+# libatomic, which the Node.js binary copied below needs. pip and
 # setuptools aren't needed (uv installs the app) and bundle packages with known vulnerabilities.
 RUN apt-get update \
  && apt-get upgrade -y \
- && apt-get install -y --no-install-recommends ca-certificates curl git \
+ && apt-get install -y --no-install-recommends ca-certificates curl git libatomic1 \
  && rm -rf /var/lib/apt/lists/* \
  && python -m pip uninstall -y pip setuptools 2>/dev/null || true
 
