@@ -2,7 +2,20 @@
 name = "pr-reviewer"
 version = "0.1.0"
 description = "Watches GitHub repos, reviews new PRs with Claude Code, and posts findings only after you approve them."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Nishad CP" }]
 requires-python = ">=3.11"
+keywords = ["github", "code-review", "pull-requests", "claude", "claude-code"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Web Environment",
+    "Intended Audience :: Developers",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Topic :: Software Development :: Quality Assurance",
+]
 dependencies = [
     "fastapi>=0.115",
     "uvicorn>=0.32",
@@ -17,3 +30,9 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["app"]
+
+[tool.ruff]
+line-length = 120
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F"]
