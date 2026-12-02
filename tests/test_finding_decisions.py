@@ -27,6 +27,7 @@ def test_repeated_decisions_are_idempotent(client, monkeypatch, pending_finding)
     assert first.status_code == retry.status_code == 200
     assert first.json() == retry.json()
     assert retry.json()["posted_body"] == "Approved text"
+    assert len(db.rows("SELECT id FROM audit_log WHERE action = 'finding.post'")) == 1
     assert client.post(f"{endpoint}/decline", headers=HEADERS).status_code == 409
     post.assert_called_once()
 
@@ -36,6 +37,7 @@ def test_repeated_decisions_are_idempotent(client, monkeypatch, pending_finding)
     retry = client.post(f"{endpoint}/decline", headers=HEADERS)
     assert first.status_code == retry.status_code == 200
     assert first.json() == retry.json()
+    assert len(db.rows("SELECT id FROM audit_log WHERE action = 'finding.decline'")) == 1
     assert client.post(f"{endpoint}/accept", json={}, headers=HEADERS).status_code == 409
 
 
@@ -78,6 +80,7 @@ def test_lost_response_is_reconciled_without_fallback_or_resend(monkeypatch, pen
     post = db.row("SELECT * FROM finding_posts WHERE finding_id = ?", (finding_id,))
     assert inline.call_args.args[-1].endswith(post["marker"])
     assert "token" not in post
+    db.init()  # Simulate reopening the database after application restart.
     find = Mock(side_effect=[None, URL])
     monkeypatch.setattr(github, "find_posted_comment", find)
 

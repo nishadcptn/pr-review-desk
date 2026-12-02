@@ -18,5 +18,5 @@
 ## 2026-12-03 00:12 IST
 
 - Task 02 adds a durable SQLite claim for finding acceptance and transactional compare-and-set behavior for decline and restore. Explicit client rejection permits retry. Ambiguous outcomes can be reconciled from the original GitHub comment without reissuing the write.
-- 101 backend tests and Ruff passed. CI to validate the merge candidate; confirm GitHub status before integration.
+- 102 backend tests and Ruff passed, including restart recovery, audit idempotency and a dedicated SQLite migration test. CI to validate the merge candidate; confirm GitHub status before integration.
 - Continuation: after the Task 02 feature PR merges, use its merge commit as the base for Task 03. Verify review snapshots against the actual fetched head and both diff retrieval paths.
