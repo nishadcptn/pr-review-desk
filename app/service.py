@@ -7,6 +7,7 @@ import logging
 import re
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from time import time
 from uuid import uuid4
 
 from . import config, db, github, review_providers, review_rules, reviewer
@@ -14,6 +15,8 @@ from . import config, db, github, review_providers, review_rules, reviewer
 log = logging.getLogger("pr_reviewer")
 
 ACTIVE_STATUSES = ("queued", "reviewing")
+LEASE_SECONDS = 90
+RETRY_LIMIT = 2
 
 
 def now() -> str:
@@ -28,35 +31,32 @@ def fingerprint(path: str | None, title: str) -> str:
 
 class Service:
     def __init__(self) -> None:
-        self.queue: asyncio.Queue[int] = asyncio.Queue()
         self.poll_now = asyncio.Event()
-        self.current_pr_id: int | None = None
         self.last_poll_at: str | None = None
         self.polling = False
         self.gh_user: str | None = None
         self.gh_error: str | None = None
-        self._queued: set[int] = set()
-        self._tasks: list[asyncio.Task] = []
+        self._owner = uuid4().hex
+        self._stopping = asyncio.Event()
+        self._poll_task: asyncio.Task | None = None
+        self._workers: list[asyncio.Task] = []
 
     # ------------------------------------------------------------ lifecycle
 
     async def start(self) -> None:
-        # Reviews cut short by a restart go back in the queue.
-        db.execute("UPDATE pull_requests SET review_status = 'queued' WHERE review_status = 'reviewing'")
-        db.execute(
-            "UPDATE reviews SET status = 'failed', error = 'Interrupted by a restart', finished_at = ? "
-            "WHERE status = 'running'",
-            (now(),),
-        )
-        for r in db.rows("SELECT id FROM pull_requests WHERE review_status = 'queued' ORDER BY id"):
-            self._put(r["id"])
+        self._stopping.clear()
+        self._recover_expired_reviews()
         await self.refresh_gh_user()
-        self._tasks = [asyncio.create_task(self._poll_loop()), asyncio.create_task(self._worker())]
+        self._poll_task = asyncio.create_task(self._poll_loop())
+        self._workers = [asyncio.create_task(self._worker()) for _ in range(config.REVIEW_WORKERS)]
 
     async def stop(self) -> None:
-        for task in self._tasks:
-            task.cancel()
-        await asyncio.gather(*self._tasks, return_exceptions=True)
+        self._stopping.set()
+        if self._poll_task:
+            self._poll_task.cancel()
+            await asyncio.gather(self._poll_task, return_exceptions=True)
+        # Let active workers settle with their leases intact during a graceful shutdown.
+        await asyncio.gather(*self._workers, return_exceptions=True)
 
     async def refresh_gh_user(self) -> None:
         try:
@@ -67,17 +67,36 @@ class Service:
 
     # ------------------------------------------------------------ queue
 
-    def _put(self, pr_id: int) -> None:
-        if pr_id not in self._queued:
-            self._queued.add(pr_id)
-            self.queue.put_nowait(pr_id)
-
     def request_review(self, pr_id: int) -> None:
-        db.execute("UPDATE pull_requests SET review_status = 'queued' WHERE id = ?", (pr_id,))
-        self._put(pr_id)
+        with db.tx() as conn:
+            updated = conn.execute(
+                "UPDATE pull_requests SET review_status = 'queued', review_retries = 0 "
+                "WHERE id = ? AND state = 'open' AND review_status NOT IN ('queued', 'reviewing')",
+                (pr_id,),
+            ).rowcount
+        if not updated:
+            raise DecisionError("This pull request cannot be queued again right now")
 
-    def queued_ids(self) -> list[int]:
-        return list(self._queued)
+    def _recover_expired_reviews(self) -> None:
+        with db.tx() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            expired = conn.execute(
+                "SELECT p.id, p.state, p.review_retries FROM pull_requests p "
+                "WHERE (p.review_status = 'reviewing' OR (p.review_status = 'queued' AND p.state = 'closed')) AND NOT EXISTS (SELECT 1 FROM reviews v "
+                "WHERE v.pr_id = p.id AND v.status = 'running' AND v.lease_until > ?)",
+                (int(time()),),
+            ).fetchall()
+            for row in expired:
+                conn.execute(
+                    "UPDATE reviews SET status = 'failed', error = ?, finished_at = ?, lease_until = NULL "
+                    "WHERE pr_id = ? AND status = 'running'",
+                    ("Interrupted review lease expired", now(), row["id"]),
+                )
+                status = "queued" if row["state"] == "open" and row["review_retries"] < RETRY_LIMIT else "failed"
+                conn.execute(
+                    "UPDATE pull_requests SET review_status = ?, review_retries = review_retries + 1 WHERE id = ?",
+                    (status, row["id"]),
+                )
 
     # ------------------------------------------------------------ polling
 
@@ -86,8 +105,7 @@ class Service:
             self.poll_now.clear()
             self.polling = True
             try:
-                for pr_id in await asyncio.to_thread(self.poll_all):
-                    self._put(pr_id)
+                await asyncio.to_thread(self.poll_all)
             except Exception:
                 log.exception("Polling failed")
             finally:
@@ -176,7 +194,8 @@ class Service:
                 conn.execute(
                     "UPDATE pull_requests SET title = :title, author = :author, url = :url, "
                     "base_ref = :base_ref, head_ref = :head_ref, head_sha = :head_sha, "
-                    "is_draft = :is_draft, updated_at = :updated_at, state = 'open', review_status = :status "
+                    "is_draft = :is_draft, updated_at = :updated_at, state = 'open', review_status = :status, "
+                    "review_retries = CASE WHEN head_sha IS NOT :head_sha THEN 0 ELSE review_retries END "
                     "WHERE id = :id",
                     {**fields, "status": status, "id": existing["id"]},
                 )
@@ -246,17 +265,38 @@ class Service:
     # ------------------------------------------------------------ reviewing
 
     async def _worker(self) -> None:
-        while True:
-            pr_id = await self.queue.get()
-            self._queued.discard(pr_id)
-            self.current_pr_id = pr_id
+        while not self._stopping.is_set():
             try:
-                if await asyncio.to_thread(self.review_pr, pr_id):
-                    self._put(pr_id)
+                await asyncio.to_thread(self._recover_expired_reviews)
+                job = db.row(
+                    "SELECT p.id FROM pull_requests p JOIN repos r ON r.id = p.repo_id "
+                    "JOIN projects j ON j.id = r.project_id WHERE p.review_status = 'queued' "
+                    "AND p.state = 'open' AND NOT j.paused ORDER BY p.id LIMIT 1"
+                )
+                if job:
+                    running = asyncio.create_task(asyncio.to_thread(self.review_pr, job["id"]))
+                    while not running.done():
+                        done, _ = await asyncio.wait({running}, timeout=15)
+                        if not done:
+                            db.execute(
+                                "UPDATE reviews SET lease_until = ? WHERE pr_id = ? AND status = 'running' "
+                                "AND lease_owner = ? AND lease_until > ?",
+                                (int(time()) + LEASE_SECONDS, job["id"], self._owner, int(time())),
+                            )
+                    running.result()
             except Exception:
-                log.exception("Review of PR id %s crashed", pr_id)
-            finally:
-                self.current_pr_id = None
+                log.exception("Review worker failed")
+            try:
+                await asyncio.wait_for(self._stopping.wait(), timeout=1)
+            except asyncio.TimeoutError:
+                pass
+
+    @staticmethod
+    def _owns_review(conn, review_id: int) -> bool:
+        return conn.execute(
+            "SELECT 1 FROM reviews WHERE id = ? AND status = 'running' AND lease_until > ?",
+            (review_id, int(time())),
+        ).fetchone() is not None
 
     def review_pr(self, pr_id: int) -> bool:
         pr = db.row(
@@ -272,17 +312,26 @@ class Service:
         full_name, number = pr["full_name"], pr["number"]
         log.info("Reviewing %s#%s", full_name, number)
         with db.tx() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            active = conn.execute(
+                "SELECT COUNT(*) FROM reviews WHERE status = 'running' AND lease_until > ?", (int(time()),)
+            ).fetchone()[0]
+            if active >= config.REVIEW_WORKERS:
+                return False
             claimed = conn.execute(
                 "UPDATE pull_requests SET review_status = 'reviewing' "
-                "WHERE id = ? AND review_status = 'queued' AND head_sha IS ?",
+                "WHERE id = ? AND state = 'open' AND review_status = 'queued' AND head_sha IS ? "
+                "AND EXISTS (SELECT 1 FROM repos r JOIN projects j ON j.id = r.project_id "
+                "WHERE r.id = pull_requests.repo_id AND NOT j.paused)",
                 (pr_id, pr["head_sha"]),
             ).rowcount
             if not claimed:
                 current = conn.execute("SELECT review_status FROM pull_requests WHERE id = ?", (pr_id,)).fetchone()
                 return bool(current and current["review_status"] == "queued")
             review_id = conn.execute(
-                "INSERT INTO reviews (pr_id, head_sha, status, started_at) VALUES (?, ?, 'running', ?)",
-                (pr_id, pr["head_sha"], now()),
+                "INSERT INTO reviews (pr_id, head_sha, status, started_at, lease_owner, lease_until) "
+                "VALUES (?, ?, 'running', ?, ?, ?)",
+                (pr_id, pr["head_sha"], now(), self._owner, int(time()) + LEASE_SECONDS),
             ).lastrowid
         settings = db.get_settings()
         model = pr["project_model"] if pr["project_model"] is not None else settings["model"]
@@ -291,7 +340,10 @@ class Service:
         try:
             live = github.get_pr(full_name, number)
             if live.get("state") == "closed":
-                db.execute("UPDATE pull_requests SET state = 'closed' WHERE id = ?", (pr_id,))
+                with db.tx() as conn:
+                    conn.execute("BEGIN IMMEDIATE")
+                    if self._owns_review(conn, review_id):
+                        conn.execute("UPDATE pull_requests SET state = 'closed' WHERE id = ?", (pr_id,))
                 raise review_providers.ReviewProviderError("The PR is no longer open")
             if live.get("state") != "open":
                 raise review_providers.ReviewProviderError("GitHub did not confirm that the PR is open")
@@ -331,6 +383,8 @@ class Service:
 
             with db.tx() as conn:
                 conn.execute("BEGIN IMMEDIATE")
+                if not self._owns_review(conn, review_id):
+                    return False
                 current = conn.execute("SELECT head_sha, state FROM pull_requests WHERE id = ?", (pr_id,)).fetchone()
                 if not current or current["state"] != "open":
                     raise review_providers.ReviewProviderError("The PR is no longer open locally")
@@ -343,7 +397,7 @@ class Service:
                     conn, pr_id, review_id, head_sha, findings, lines, scopes=(project_rules, repo_rules),
                 )
                 conn.execute(
-                    "UPDATE reviews SET status = 'done', summary = ?, finding_count = ?, "
+                    "UPDATE reviews SET status = 'done', lease_until = NULL, summary = ?, finding_count = ?, "
                     "cost_usd = ?, duration_ms = ?, claude_auth = ?, finished_at = ? WHERE id = ?",
                     (result.summary, stored, result.cost_usd, result.duration_ms,
                      result.auth_mode, now(), review_id),
@@ -355,15 +409,23 @@ class Service:
             log.info("Reviewed %s#%s: %d new findings", full_name, number, stored)
         except Exception as e:
             log.warning("Review of %s#%s failed: %s", full_name, number, e)
-            db.execute("UPDATE reviews SET status = 'failed', error = ?, finished_at = ? WHERE id = ?",
-                       (str(e), now(), review_id))
-            db.execute("UPDATE pull_requests SET review_status = 'failed' WHERE id = ?", (pr_id,))
+            with db.tx() as conn:
+                conn.execute("BEGIN IMMEDIATE")
+                if self._owns_review(conn, review_id):
+                    conn.execute(
+                        "UPDATE reviews SET status = 'failed', error = ?, finished_at = ?, lease_until = NULL WHERE id = ?",
+                        (str(e), now(), review_id),
+                    )
+                    conn.execute("UPDATE pull_requests SET review_status = 'failed' WHERE id = ?", (pr_id,))
         return False
 
     def _requeue_snapshot(self, pr_id: int, review_id: int, head_sha: str, latest_sha: str) -> bool:
         if not re.fullmatch(r"[0-9a-f]{40}", latest_sha):
             raise review_providers.ReviewProviderError("GitHub returned an invalid head commit")
         with db.tx() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            if not self._owns_review(conn, review_id):
+                return False
             conn.execute("UPDATE pull_requests SET head_sha = ? WHERE id = ? AND head_sha IS ?",
                          (latest_sha, pr_id, head_sha))
             current = conn.execute("SELECT head_sha FROM pull_requests WHERE id = ?", (pr_id,)).fetchone()
@@ -381,7 +443,7 @@ class Service:
 
     @staticmethod
     def _mark_snapshot_superseded(conn, pr_id: int, review_id: int) -> None:
-        conn.execute("UPDATE reviews SET status = 'failed', error = ?, finished_at = ? WHERE id = ?",
+        conn.execute("UPDATE reviews SET status = 'failed', error = ?, finished_at = ?, lease_until = NULL WHERE id = ?",
                      ("The pull request snapshot changed during review", now(), review_id))
         conn.execute("UPDATE pull_requests SET review_status = 'queued' WHERE id = ?", (pr_id,))
 

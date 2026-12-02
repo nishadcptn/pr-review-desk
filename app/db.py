@@ -220,6 +220,7 @@ CREATE INDEX IF NOT EXISTS idx_audit_at ON audit_log(at);
 # Columns added after the first release. init() adds any that an existing database lacks.
 ADDED_COLUMNS = {
     "pull_requests": {
+        "review_retries": "INTEGER NOT NULL DEFAULT 0",
         "review_decision": "TEXT",          # APPROVED | CHANGES_REQUESTED | REVIEW_REQUIRED | NULL
         "approved_by": "TEXT",              # JSON list of logins whose latest review approves
         "changes_requested_by": "TEXT",     # JSON list of logins whose latest review requests changes
@@ -245,6 +246,8 @@ ADDED_COLUMNS = {
         "posted_as": "TEXT",                # the GitHub account it was posted from
     },
     "reviews": {
+        "lease_owner": "TEXT",
+        "lease_until": "INTEGER",
         "claude_auth": "TEXT",              # login | api_key
     },
 }
@@ -290,6 +293,7 @@ def init() -> None:
                     if name == "last_viewed_at":
                         # Activity from before this feature existed doesn't count as new.
                         conn.execute(f"UPDATE {table} SET last_viewed_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_reviews_lease ON reviews(status, lease_until)")
         _migrate(conn)
 
 

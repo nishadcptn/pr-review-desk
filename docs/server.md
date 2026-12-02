@@ -184,3 +184,7 @@ For Codex, Gemini, and Ollama, `PRR_PROVIDER_MODEL` overrides the adapter's defa
 ### Contextual PR chat
 
 Set `PRR_PR_CHAT=1` and restart to enable chat for users who can request reviews. Answers use the configured review provider, current-commit findings, and bounded patches from the first 20 changed files. The model receives no application tools or worktree access. Enabling chat can consume provider quota and sends repository context to the configured provider, so enable it only for repositories approved for that provider. The application stores up to 25 turns per user and project per PR in SQLite and supplies up to six recent turns for context.
+
+### Review workers and restart recovery
+
+Set `PRR_REVIEW_WORKERS` to an integer from 1 to 8 (default 1). Queued and running review state lives in SQLite. Workers claim jobs transactionally and renew their leases while running. A replacement process waits up to 90 seconds for an interrupted lease to expire, then retries the review at most twice. Use the same concurrency setting for processes sharing a database. A provider error leaves a failed review available for manual retry. After a crash, an interrupted provider call may already have consumed quota before the replacement worker retries.
