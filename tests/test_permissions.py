@@ -217,3 +217,97 @@ def test_new_activity_is_tracked_per_user(client, auth_on):
     assert client.get("/api/prs").json()[0]["new_activity"] == 0
     sign_in(client, b)
     assert client.get("/api/prs").json()[0]["new_activity"] == 1
+
+
+@pytest.mark.parametrize("admin_on", ["source", "destination", "both"])
+def test_repo_move_requires_manage_in_both_projects(client, auth_on, admin_on):
+    source = make_project("Source")
+    destination = make_project("Destination")
+    repo_id = make_pr(source)["repo_id"]
+    user_id = make_user("manager@example.com")
+    add_member(user_id, source, "viewer" if admin_on == "destination" else "admin")
+    add_member(user_id, destination, "viewer" if admin_on == "source" else "admin")
+    sign_in(client, user_id)
+
+    response = client.patch(f"/api/repos/{repo_id}", json={"project_id": destination}, headers=HEADERS)
+
+    expected_project = destination if admin_on == "both" else source
+    assert response.status_code == (200 if admin_on == "both" else 403)
+    assert db.row("SELECT project_id FROM repos WHERE id = ?", (repo_id,))["project_id"] == expected_project
+    events = client.get("/api/audit").json()
+    assert [event["action"] for event in events] == (["repo.move"] if admin_on == "both" else [])
+
+
+def test_project_admin_audit_is_scoped_to_managed_projects(client, auth_on):
+    managed = make_project("Managed")
+    viewed = make_project("Viewed")
+    admin_id = make_user("admin@example.com", admin=True)
+    manager_id = make_user("manager@example.com")
+    add_member(manager_id, managed, "admin")
+    add_member(manager_id, viewed, "viewer")
+    sign_in(client, admin_id)
+    for project_id in [managed, viewed, managed]:
+        assert client.patch(
+            f"/api/projects/{project_id}", headers=HEADERS, json={"description": f"Project {project_id}"}
+        ).status_code == 200
+    sign_in(client, manager_id)
+
+    first = client.get("/api/audit", params={"limit": 1})
+    assert first.status_code == 200
+    latest, = first.json()
+    second = client.get("/api/audit", params={"before": latest["id"]})
+    assert second.status_code == 200
+    earlier, = second.json()
+    assert latest["project_id"] == earlier["project_id"] == managed
+    assert latest["id"] > earlier["id"]
+    assert client.get("/api/audit", params={"project_id": viewed}).status_code == 404
+
+
+def test_project_overrides_can_be_cleared_without_changing_other_settings(client):
+    project_id = make_project("Team", model="project-model", effort="high", review_drafts=0, auto_review=0)
+
+    response = client.patch(
+        f"/api/projects/{project_id}", headers=HEADERS,
+        json={"model": None, "effort": None, "review_drafts": None, "name": None},
+    )
+
+    assert response.status_code == 200
+    project = response.json()
+    assert [project[key] for key in ("model", "effort", "review_drafts")] == [None, None, None]
+    assert (project["name"], project["auto_review"]) == ("Team", 0)
+
+
+def test_project_with_repositories_cannot_be_deleted(client):
+    project_id = make_project("Team")
+    repo_id = make_pr(project_id)["repo_id"]
+
+    response = client.delete(f"/api/projects/{project_id}", headers=HEADERS)
+
+    assert response.status_code == 409
+    assert db.row("SELECT project_id FROM repos WHERE id = ?", (repo_id,))["project_id"] == project_id
+    assert [p["id"] for p in client.get("/api/projects").json()] == [project_id]
+
+
+@pytest.mark.parametrize(
+    "role, paused, expected",
+    [("reviewer", 0, 200), ("reviewer", 1, 409), ("viewer", 0, 403)],
+    ids=["manual-review", "paused", "viewer"],
+)
+def test_manual_review_requires_triage_and_active_project(client, auth_on, monkeypatch, role, paused, expected):
+    from unittest.mock import Mock
+
+    from app.service import service
+
+    project_id = make_project("Team", paused=paused, auto_review=0)
+    pr_id = make_pr(project_id)["pr_id"]
+    user_id = make_user("member@example.com")
+    add_member(user_id, project_id, role)
+    sign_in(client, user_id)
+    request_review = Mock()
+    monkeypatch.setattr(service, "request_review", request_review)
+
+    assert client.post(f"/api/prs/{pr_id}/review", headers=HEADERS).status_code == expected
+    if expected == 200:
+        request_review.assert_called_once_with(pr_id)
+    else:
+        request_review.assert_not_called()

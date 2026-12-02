@@ -75,3 +75,51 @@ def test_login_mode_hides_api_key_from_claude(monkeypatch, tmp_path):
     with pytest.raises(reviewer.ReviewError):
         reviewer._run_claude(tmp_path, "p", "", "", use_api_key=False)
     assert "ANTHROPIC_API_KEY" not in seen
+
+
+def test_auto_fallback_does_not_log_provider_error(monkeypatch, tmp_path, caplog):
+    detail = "synthetic private provider error"
+    calls = []
+
+    def run(cwd, prompt, model, effort, *, use_api_key):
+        calls.append((cwd, prompt, model, effort, use_api_key))
+        if not use_api_key:
+            raise reviewer.ClaudeRunError(detail)
+        return {"claude_auth": "api_key"}
+
+    monkeypatch.setattr(config, "CLAUDE_AUTH", "auto")
+    monkeypatch.setattr(config, "ANTHROPIC_API_KEY", "fake-key")
+    monkeypatch.setattr(reviewer, "_run_claude", run)
+    assert reviewer.run_review(tmp_path, "prompt", model="test-model", effort="high")["claude_auth"] == "api_key"
+    assert calls == [
+        (tmp_path, "prompt", "test-model", "high", False),
+        (tmp_path, "prompt", "test-model", "high", True),
+    ]
+    assert "retrying with the API key" in caplog.text
+    assert detail not in caplog.text
+
+
+@pytest.mark.parametrize(
+    "api_key, error",
+    [
+        ("", reviewer.ClaudeRunError("login failed")),
+        ("fake-key", reviewer.ReviewError("invalid findings format")),
+    ],
+    ids=["no-key", "invalid-review-output"],
+)
+def test_auto_does_not_retry_without_a_key_or_for_invalid_findings(monkeypatch, tmp_path, api_key, error):
+    calls = []
+
+    def run(cwd, prompt, model, effort, *, use_api_key):
+        calls.append(use_api_key)
+        raise error
+
+    monkeypatch.setattr(config, "CLAUDE_AUTH", "auto")
+    monkeypatch.setattr(config, "ANTHROPIC_API_KEY", api_key)
+    monkeypatch.setattr(reviewer, "_run_claude", run)
+
+    with pytest.raises(type(error)) as exc_info:
+        reviewer.run_review(tmp_path, "prompt")
+
+    assert exc_info.value is error
+    assert calls == [False]

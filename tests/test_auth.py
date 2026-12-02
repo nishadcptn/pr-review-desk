@@ -154,3 +154,72 @@ def test_github_sign_in_stores_token_for_posting_when_scoped(client, auth_on, mo
 def test_login_off_hides_auth_routes(client):
     assert client.get("/api/auth/login/auth0", follow_redirects=False).status_code == 404
     assert client.get("/api/auth/config").json() == {"enabled": False, "providers": [], "github_connect": False}
+
+
+@pytest.fixture
+def expired_github_user(auth_on):
+    user_id = make_user("poster@example.com")
+    auth._store_github(user_id, {
+        "login": "poster", "token": "ghu_old", "refresh_token": "ghr_old", "scopes": "",
+    })
+    db.execute(
+        "UPDATE users SET github_token_expires_at = ? WHERE id = ?",
+        ("2000-01-01T00:00:00Z", user_id),
+    )
+    return user_id
+
+
+def test_expired_github_token_is_rotated_and_reused(monkeypatch, expired_github_user):
+    user_id = expired_github_user
+    calls = []
+
+    def refresh(url, data):
+        calls.append((url, data["grant_type"], data["refresh_token"]))
+        return {"access_token": "ghu_new", "refresh_token": "ghr_new", "expires_in": 3600}
+
+    monkeypatch.setattr(auth, "_http", refresh)
+
+    assert auth.github_token(user_id) == "ghu_new"
+    assert auth.github_token(user_id) == "ghu_new"
+    assert calls == [("https://github.com/login/oauth/access_token", "refresh_token", "ghr_old")]
+    stored = db.row("SELECT * FROM users WHERE id = ?", (user_id,))
+    assert stored["github_login"] == "poster"
+    assert stored["github_token"] not in (None, "ghu_new")
+    assert stored["github_refresh_token"] not in (None, "ghr_new")
+
+    # The next refresh uses the rotated credential, not the original one.
+    db.execute("UPDATE users SET github_token_expires_at = '2000-01-01T00:00:00Z' WHERE id = ?", (user_id,))
+    assert auth.github_token(user_id) == "ghu_new"
+    assert calls[-1][2] == "ghr_new"
+
+
+@pytest.mark.parametrize("transport_error", [False, True], ids=["provider-rejection", "transport-error"])
+def test_failed_github_refresh_does_not_return_expired_token(monkeypatch, expired_github_user, transport_error):
+    user_id = expired_github_user
+    before = db.row("SELECT * FROM users WHERE id = ?", (user_id,))
+
+    def refresh(url, data):
+        if transport_error:
+            raise auth.AuthError("provider unavailable")
+        return {"error": "invalid_grant"}
+
+    monkeypatch.setattr(auth, "_http", refresh)
+
+    assert auth.github_token(user_id) is None
+    assert db.row("SELECT * FROM users WHERE id = ?", (user_id,)) == before
+
+
+def test_disconnecting_github_preserves_other_sign_in_identities(auth_on):
+    user_id = make_user("poster@example.com")
+    auth._store_github(user_id, {"login": "poster", "token": "ghu_token", "refresh_token": "ghr_token"})
+    db.execute("INSERT INTO identities VALUES ('github', '123', ?), ('auth0', 'abc', ?)", (user_id, user_id))
+    assert auth.github_token(user_id) == "ghu_token"
+
+    auth.disconnect_github(user_id)
+
+    assert auth.github_token(user_id) is None
+    stored = db.row("SELECT * FROM users WHERE id = ?", (user_id,))
+    assert all(value is None for key, value in stored.items() if key.startswith("github_"))
+    assert db.rows("SELECT provider, subject FROM identities WHERE user_id = ?", (user_id,)) == [
+        {"provider": "auth0", "subject": "abc"},
+    ]
