@@ -1,6 +1,6 @@
 {
   "name": "pr-review-desk",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Claude Code reviews your GitHub pull requests; you approve every comment before it's posted.",
   "license": "MIT",
   "author": "Nishad CP",
