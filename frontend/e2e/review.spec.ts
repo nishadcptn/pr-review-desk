@@ -60,7 +60,14 @@ test("requests a review and submits an explicit finding decision", async ({ page
         head_ref: "parse", base_ref: "main", head_sha: sha, review_status: review,
         approved_by: [], changes_requested_by: [],
       },
-      project, permissions, reviews: [], activity: [], chat_enabled: true,
+      project, permissions, activity: [], chat_enabled: true,
+      reviews: [{
+        id: 1, status: "done", head_sha: sha, summary: "The parser accepts empty input.",
+        impact: {
+          file_count: 1, component_count: 1, components: [{ name: "app", files: 1 }],
+          signals: [{ label: "Data and migrations", paths: ["app/db.py"] }],
+        },
+      }],
       findings: [{
         id: 8, title: "Handle empty input", body: "Cover the empty case.", status, lifecycle: "persistent",
         severity: "medium", path: "parser.py", line: 2, in_diff: 1, head_sha: sha,
@@ -75,6 +82,10 @@ test("requests a review and submits an explicit finding decision", async ({ page
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
   await page.getByRole("radio", { name: "Light" }).click();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+  await page.getByText("Change impact", { exact: true }).click();
+  await expect(page.getByText("Changed areas from the diff")).toBeVisible();
+  await expect(page.getByText("Potential impact based on paths")).toBeVisible();
+  await expect(page.getByText("app/db.py", { exact: true })).toBeVisible();
   const diff = page.getByRole("button", { name: /changed files/ });
   await expect(diff).toHaveAttribute("aria-expanded", "false");
   await diff.focus();

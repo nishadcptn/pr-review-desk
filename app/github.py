@@ -312,14 +312,13 @@ def commentable_lines(diff: str) -> dict[str, set[int]]:
     return result
 
 
-def changed_files(diff: str) -> list[str]:
-    files = []
-    for line in diff.splitlines():
-        if line.startswith("diff --git "):
-            m = re.match(r"diff --git a/(.+?) b/(.+)$", line)
-            if m:
-                files.append(m.group(2))
-    return files
+def changed_files(worktree: Path, base_sha: str, head_sha: str) -> list[str]:
+    """Get literal paths, including names Git quotes in unified diff headers."""
+    paths = git(
+        "diff", "--name-only", "-z", "--no-ext-diff", "--no-textconv",
+        f"{base_sha}...{head_sha}", "--", cwd=worktree,
+    )
+    return [path for path in paths.split("\0") if path]
 
 
 def _hunk_start(line: str) -> int:

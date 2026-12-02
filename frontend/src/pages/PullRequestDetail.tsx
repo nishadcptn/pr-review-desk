@@ -3,7 +3,7 @@ import { Link, useParams } from "react-router-dom";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { ArrowLeft, Check, CircleAlert, CircleCheck, ExternalLink, FileCode, GitBranch, Inbox, MessageSquare, Pencil, RefreshCw, Sparkles, Undo2, X } from "lucide-react";
-import { api, useApi, type Activity, type Finding, type FindingStatus, type Permission, type PullRequest, type Review, type Severity } from "../api";
+import { api, useApi, type Activity, type Finding, type FindingStatus, type Permission, type PullRequest, type Review, type ReviewImpact, type Severity } from "../api";
 import { AuthorChip, Badge, Button, Card, EmptyState, ErrorBanner, LoadingBlock, Modal, ReviewStatusBadge, SeverityBadge, cx, useToast } from "../components/ui";
 import { formatCost, formatDuration, shortSha, timeAgo } from "../format";
 import { NewReviewBadge, PrIcon, pullsLink } from "./PullRequests";
@@ -242,7 +242,7 @@ function ReviewSummary({ pr, latest }: { pr: PullRequest; latest: Review | undef
         </div>
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-muted">
-            <span className="font-medium text-fg">Claude's review</span>
+            <span className="font-medium text-fg">AI review estimate</span>
             {latest.head_sha && <span>at <code className="font-mono">{shortSha(latest.head_sha)}</code></span>}
             {latest.status === "running" ? <span>in progress…</span> : <span>{timeAgo(latest.finished_at)}</span>}
             {latest.duration_ms != null && <span>{formatDuration(latest.duration_ms)}</span>}
@@ -251,10 +251,11 @@ function ReviewSummary({ pr, latest }: { pr: PullRequest; latest: Review | undef
           {latest.status === "failed" ? (
             <p className="mt-1.5 text-sm break-words text-high">{latest.error}</p>
           ) : latest.status === "running" ? (
-            <p className="mt-1.5 text-sm text-muted">Claude is reading the changes. Findings will appear here when it finishes.</p>
+            <p className="mt-1.5 text-sm text-muted">The review provider is reading the changes. Findings will appear here when it finishes.</p>
           ) : (
             <p className="prose-comment mt-1.5 text-sm leading-relaxed"><InlineCode text={latest.summary || "No summary."} /></p>
           )}
+          {latest.status === "done" && latest.impact && <ImpactSummary impact={latest.impact} />}
           {pr.reviewed_sha && pr.head_sha !== pr.reviewed_sha && pr.state === "open" && (
             <p className="mt-2 text-[13px] text-medium">New commits were pushed after this review. A new review starts automatically.</p>
           )}
@@ -265,6 +266,41 @@ function ReviewSummary({ pr, latest }: { pr: PullRequest; latest: Review | undef
 }
 
 const APPROVE_PRESETS = ["Looks good to me!", "LGTM 🚀", "Looks good, thanks for the changes!"];
+
+function ImpactSummary({ impact }: { impact: ReviewImpact }) {
+  if (!impact.file_count) return null;
+  return (
+    <details className="mt-3 rounded-lg border border-border bg-subtle p-3 text-sm">
+      <summary className="cursor-pointer font-medium">Change impact</summary>
+      <div className="mt-3 space-y-3">
+        <div>
+          <p className="font-medium">Changed areas from the diff</p>
+          <p className="text-muted">{impact.file_count} files across {impact.component_count} areas</p>
+          <ul className="mt-1 space-y-1">
+            {impact.components.map(({ name, files }) => (
+              <li key={name} className="break-words"><code className="font-mono text-xs">{name}</code> · {files}</li>
+            ))}
+          </ul>
+        </div>
+        {impact.signals.length > 0 && (
+          <div>
+            <p className="font-medium">Potential impact based on paths</p>
+            <ul className="mt-1 space-y-2">
+              {impact.signals.map(({ label, paths }) => (
+                <li key={label}>
+                  {label}
+                  <ul className="mt-0.5 space-y-0.5 text-muted">
+                    {paths.map((path) => <li key={path}><code className="break-all font-mono text-xs">{path}</code></li>)}
+                  </ul>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+      </div>
+    </details>
+  );
+}
 
 function ApproveDialog({
   open, onClose, pr, project, pending, onDone,

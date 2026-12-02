@@ -617,6 +617,8 @@ async def get_pr(request: Request, pr_id: int):
     for f in findings:
         f["draft_comment"] = compose_comment(f) if f["status"] == "pending" else None
     reviews = db.rows("SELECT * FROM reviews WHERE pr_id = ? ORDER BY id DESC LIMIT 20", (pr_id,))
+    for review in reviews:
+        review["impact"] = json.loads(review["impact"]) if review["impact"] else None
     pr["last_viewed_at"] = pr.pop("my_last_viewed_at")
     return {
         "pr": _pr_out(pr),
