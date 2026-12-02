@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Runs PR Reviewer on this machine with your own gh and Claude Code logins, in the foreground or
+// Runs PR Review Desk on this machine with your own gh and Claude Code logins, in the foreground or
 // in the background. The server is Python; uv (https://docs.astral.sh/uv/) installs it and the
 // right Python version on first run. Everything else is in this package.
 
@@ -16,7 +16,7 @@ const PACKAGE_ROOT = path.resolve(__dirname, "..");
 const { version } = require(path.join(PACKAGE_ROOT, "package.json"));
 const BG_COMMANDS = ["start", "stop", "restart", "status", "logs", "uninstall"];
 
-const HELP = `PR Reviewer ${version}: Claude Code reviews your GitHub pull requests; you approve every comment.
+const HELP = `PR Review Desk ${version}: Claude Code reviews your GitHub pull requests; you approve every comment.
 
 Usage:
   npx pr-review-desk [options]          Run in this terminal (Ctrl+C stops it)
@@ -39,7 +39,7 @@ Options:
 
 Comments and approvals are posted as the account gh is logged in as. Reviews use your
 Claude Code login. Other settings are environment variables (PRR_*); \`start\` remembers
-the ones set when you run it. See https://github.com/nishadcptn/pr-reviewer#configuration`;
+the ones set when you run it. See https://github.com/nishadcptn/pr-review-desk#configuration`;
 
 function defaultDataDir() {
   if (process.env.PRR_DATA_DIR) return process.env.PRR_DATA_DIR;
@@ -123,7 +123,7 @@ function printChecks(results) {
 function requireReady() {
   const results = checks();
   if (results.some((r) => !r.ok && r.name !== "Claude Code")) {
-    console.error("PR Reviewer can't start yet:\n");
+    console.error("PR Review Desk can't start yet:\n");
     printChecks(results);
     process.exit(1);
   }
@@ -190,11 +190,11 @@ async function runForeground(opts) {
   const dataDir = opts.dataDir || path.resolve(defaultDataDir());
   const url = `http://127.0.0.1:${port}`;
   if (await portInUse(port)) {
-    fail(`Something is already running on ${url}. Is PR Reviewer running in the background (npx pr-review-desk status)? Use --port to pick another port.`);
+    fail(`Something is already running on ${url}. Is PR Review Desk running in the background (npx pr-review-desk status)? Use --port to pick another port.`);
   }
 
   fs.mkdirSync(dataDir, { recursive: true });
-  console.log(`PR Reviewer ${version}`);
+  console.log(`PR Review Desk ${version}`);
   console.log(`  Data:      ${dataDir}`);
   console.log(`  Dashboard: ${url}  (starting; the first run installs Python packages)\n`);
 
@@ -224,7 +224,7 @@ async function runForeground(opts) {
   child.on("exit", (code, signal) => process.exit(stopping || signal ? 0 : code ?? 0));
 
   if (await waitUntilAnswering(port, 180000)) {
-    console.log(`\nPR Reviewer is running at ${url}  (Ctrl+C to stop; \`npx pr-review-desk start\` runs it in the background)\n`);
+    console.log(`\nPR Review Desk is running at ${url}  (Ctrl+C to stop; \`npx pr-review-desk start\` runs it in the background)\n`);
     if (opts.open) openBrowser(url);
   }
 }
@@ -232,7 +232,7 @@ async function runForeground(opts) {
 // ---------------------------------------------------------------- in the background
 
 const notInstalled = () => {
-  console.log("PR Reviewer isn't set up to run in the background. Start it with: npx pr-review-desk start");
+  console.log("PR Review Desk isn't set up to run in the background. Start it with: npx pr-review-desk start");
   process.exit(1);
 };
 
@@ -259,10 +259,10 @@ async function bgStart(opts) {
   const r = impl.start(state);
   if (!r.ok) fail(`Couldn't start the background service: ${r.out}`);
 
-  console.log(`Starting PR Reviewer ${version} in the background (the first start installs Python packages)…`);
+  console.log(`Starting PR Review Desk ${version} in the background (the first start installs Python packages)…`);
   const url = `http://127.0.0.1:${port}`;
   if (await waitUntilAnswering(port, 180000)) {
-    console.log(`\nPR Reviewer is running at ${url}`);
+    console.log(`\nPR Review Desk is running at ${url}`);
     console.log(backend === "process" ? "  It won't start again by itself after a restart of your computer." : "  It starts again automatically when you log in.");
     console.log("  npx pr-review-desk status | logs | restart | stop\n");
     if (opts.open) openBrowser(url);
@@ -281,7 +281,7 @@ async function bgStatus() {
   const mode = { systemd: "systemd user service", launchd: "launchd agent", process: "background process" }[state.backend];
   const failing = !s.running && /activating|auto-restart|failed/.test(s.state);
   const summary = s.running ? (ok ? "running" : "running, but not answering yet") : failing ? `not running: it keeps failing (${s.state}); see: npx pr-review-desk logs` : "stopped";
-  console.log(`PR Reviewer ${state.version}: ${summary}`);
+  console.log(`PR Review Desk ${state.version}: ${summary}`);
   console.log(`  Dashboard:        ${url}${s.running ? (ok ? "" : "  (still starting? see: npx pr-review-desk logs)") : ""}`);
   if (s.pid) console.log(`  Process:          ${s.pid}${s.since ? `, since ${s.since}` : ""}`);
   console.log(`  Starts at login:  ${s.atLogin ? "yes" : "no"}`);
@@ -317,7 +317,7 @@ switch (opts.command) {
     console.log(version);
     break;
   case "doctor": {
-    console.log(`PR Reviewer ${version}\n`);
+    console.log(`PR Review Desk ${version}\n`);
     const results = checks();
     printChecks(results);
     console.log(`\n  Data folder: ${opts.dataDir || path.resolve(defaultDataDir())}`);
@@ -333,10 +333,10 @@ switch (opts.command) {
     bgLogs(opts);
     break;
   case "restart":
-    bgSimple("restart", (s) => `Restarted PR Reviewer at http://127.0.0.1:${s.port}`);
+    bgSimple("restart", (s) => `Restarted PR Review Desk at http://127.0.0.1:${s.port}`);
     break;
   case "stop":
-    bgSimple("stop", () => "Stopped PR Reviewer. It stays stopped until you run: npx pr-review-desk start");
+    bgSimple("stop", () => "Stopped PR Review Desk. It stays stopped until you run: npx pr-review-desk start");
     break;
   case "uninstall": {
     const state = service.readState();

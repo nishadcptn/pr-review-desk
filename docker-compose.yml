@@ -1,10 +1,10 @@
-# Runs PR Reviewer on port 8484 of this machine. Put an HTTPS reverse proxy in front
+# Runs PR Review Desk on port 8484 of this machine. Put an HTTPS reverse proxy in front
 # (Caddy, nginx, Traefik, a cloud load balancer) and set PRR_PUBLIC_URL to its address.
 # See docs/server.md.
 services:
-  pr-reviewer:
+  pr-review-desk:
     # The published image; `docker compose up --build` builds it from this folder instead.
-    image: ghcr.io/nishadcptn/pr-reviewer:latest
+    image: ghcr.io/nishadcptn/pr-review-desk:latest
     build: .
     restart: unless-stopped
     env_file: .env

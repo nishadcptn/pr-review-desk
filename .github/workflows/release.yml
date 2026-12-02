@@ -1,10 +1,10 @@
-# Publishes `npx pr-review-desk` to npm and the Docker image to ghcr.io/nishadcptn/pr-reviewer
+# Publishes `npx pr-review-desk` to npm and the Docker image to ghcr.io/nishadcptn/pr-review-desk
 # when a version tag is pushed, for example:
 #   git tag v0.2.0 && git push origin v0.2.0
 #
 # Uses npm Trusted Publishing: GitHub Actions proves who it is to npm, so there is no npm
 # token to store. Set it up once on npmjs.com: package pr-review-desk → Settings →
-# Trusted Publisher → GitHub Actions, user nishadcptn, repository pr-reviewer,
+# Trusted Publisher → GitHub Actions, user nishadcptn, repository pr-review-desk,
 # workflow release.yml. See CONTRIBUTING.md → Releasing.
 name: Release
 
@@ -82,7 +82,7 @@ jobs:
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
           labels: |
-            org.opencontainers.image.title=PR Reviewer
+            org.opencontainers.image.title=PR Review Desk
             org.opencontainers.image.description=Claude Code reviews your GitHub pull requests; you approve every comment before it's posted.
             org.opencontainers.image.licenses=MIT
       - id: push

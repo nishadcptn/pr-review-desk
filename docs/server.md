@@ -1,6 +1,6 @@
-# Running PR Reviewer on a server
+# Running PR Review Desk on a server
 
-On your own machine, PR Reviewer needs no login: run it and open http://127.0.0.1:8484. This guide is for running it on a server for a team, with sign-in, projects and roles.
+On your own machine, PR Review Desk needs no login: run it and open http://127.0.0.1:8484. This guide is for running it on a server for a team, with sign-in, projects and roles.
 
 ## What you need
 
@@ -13,8 +13,8 @@ On your own machine, PR Reviewer needs no login: run it and open http://127.0.0.
 ## 1. Configure
 
 ```sh
-git clone https://github.com/nishadcptn/pr-reviewer.git
-cd pr-reviewer
+git clone https://github.com/nishadcptn/pr-review-desk.git
+cd pr-review-desk
 cp .env.example .env
 ```
 
@@ -39,14 +39,14 @@ docker compose up -d
 docker compose logs -f
 ```
 
-This uses the published image, `ghcr.io/nishadcptn/pr-reviewer` (for amd64 and arm64). To build it yourself from this folder, add `--build`.
+This uses the published image, `ghcr.io/nishadcptn/pr-review-desk` (for amd64 and arm64). To build it yourself from this folder, add `--build`.
 
 On first start the container installs Claude Code from npm into the data volume, which takes about a minute. Claude Code isn't open source, so it isn't included in the image. To pin a version, set `CLAUDE_CODE_VERSION` in `.env`; to use another copy, set `PRR_CLAUDE_BIN`.
 
 Each published image is scanned for known vulnerabilities and signed with a build provenance attestation. To check that an image was built from this repository:
 
 ```sh
-gh attestation verify oci://ghcr.io/nishadcptn/pr-reviewer:latest --owner nishadcptn
+gh attestation verify oci://ghcr.io/nishadcptn/pr-review-desk:latest --owner nishadcptn
 ```
 
 It listens on `127.0.0.1:8484` of the server. Point your reverse proxy at it. With Caddy:
@@ -117,7 +117,7 @@ Okta, Keycloak, Microsoft Entra ID and others: set `PRR_OIDC_ISSUER` (the issuer
 
 ## The service's GitHub account
 
-The service polls GitHub and checks out pull requests with `GH_TOKEN`. It also posts comments and approvals for people who haven't connected their own GitHub account, adding "Posted by <name> with PR Reviewer" to each.
+The service polls GitHub and checks out pull requests with `GH_TOKEN`. It also posts comments and approvals for people who haven't connected their own GitHub account, adding "Posted by <name> with PR Review Desk" to each.
 
 Use a dedicated account (a "bot" or machine user) rather than a person's, and give it a **fine-grained personal access token** with, on the repositories you'll watch:
 
@@ -143,7 +143,7 @@ To use a Claude subscription in Docker, either:
 - log the container in once; the login is kept in the data volume (`/data/claude`), so it survives upgrades:
 
   ```sh
-  docker compose exec -it pr-reviewer claude    # type /login, follow the link, then /exit
+  docker compose exec -it pr-review-desk claude    # type /login, follow the link, then /exit
   ```
 
 Don't mount your own `~/.claude` credentials into the container: the container and your own `claude` would refresh the same login and sign each other out.
@@ -160,7 +160,7 @@ docker compose pull
 docker compose up -d
 ```
 
-Release images are tagged with their version (`0.1.2`, `0.1`) as well as `latest`. To stay on one version, set `image: ghcr.io/nishadcptn/pr-reviewer:0.1.2` in `docker-compose.yml`.
+Release images are tagged with their version (`0.1.2`, `0.1`) as well as `latest`. To stay on one version, set `image: ghcr.io/nishadcptn/pr-review-desk:0.1.2` in `docker-compose.yml`.
 
 The database upgrades itself on start. Everything is in the `pr-reviewer-data` volume: back it up, for example with `docker run --rm -v pr-reviewer_pr-reviewer-data:/data -v "$PWD":/backup alpine tar czf /backup/pr-reviewer.tgz /data`.
 

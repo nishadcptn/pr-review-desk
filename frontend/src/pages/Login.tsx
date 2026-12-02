@@ -20,7 +20,7 @@ export default function Login({ config }: { config: AuthConfig }) {
             <GitPullRequest className="size-5" />
           </div>
           <div>
-            <div className="text-base leading-tight font-semibold">PR Reviewer</div>
+            <div className="text-base leading-tight font-semibold">PR Review Desk</div>
             <div className="text-xs text-muted">Sign in to continue</div>
           </div>
         </div>

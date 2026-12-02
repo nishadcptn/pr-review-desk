@@ -1,6 +1,6 @@
 # Contributing
 
-Thanks for your interest in PR Reviewer! Bug reports, ideas and pull requests are all welcome.
+Thanks for your interest in PR Review Desk! Bug reports, ideas and pull requests are all welcome.
 
 ## Before you start
 
@@ -13,8 +13,8 @@ Thanks for your interest in PR Reviewer! Bug reports, ideas and pull requests ar
 You need Python 3.11+, [uv](https://docs.astral.sh/uv/), Node.js 22+, and logged-in `gh` and `claude` CLIs.
 
 ```sh
-git clone https://github.com/nishadcptn/pr-reviewer.git
-cd pr-reviewer
+git clone https://github.com/nishadcptn/pr-review-desk.git
+cd pr-review-desk
 uv sync
 (cd frontend && npm ci)
 
@@ -73,14 +73,14 @@ Some rules the project depends on. Pull requests that break them won't be merged
 
 ## Releasing
 
-Releases are published by the Release workflow: the npm package with npm **Trusted Publishing** (no npm token to store), and the Docker image to `ghcr.io/nishadcptn/pr-reviewer` with the workflow's own GitHub token. The image is only pushed if the vulnerability scan finds no critical issue with an available fix; it's built for amd64 and arm64 and signed with a build provenance attestation.
+Releases are published by the Release workflow: the npm package with npm **Trusted Publishing** (no npm token to store), and the Docker image to `ghcr.io/nishadcptn/pr-review-desk` with the workflow's own GitHub token. The image is only pushed if the vulnerability scan finds no critical issue with an available fix; it's built for amd64 and arm64 and signed with a build provenance attestation.
 
 1. Set the same version in `package.json` and `pyproject.toml`, and merge that to `main`.
 2. Tag it: `git tag v0.2.0 && git push origin v0.2.0`.
 
-One-time setup, already done for `pr-review-desk`: npm can only trust a workflow for a package that exists, so the first version was published by hand (`npm login`, then `npm publish --access public`). Then on npmjs.com, package → **Settings** → **Trusted Publisher** → GitHub Actions, with user `nishadcptn`, repository `pr-reviewer` and workflow `release.yml`. Under **Publishing access**, choose *Require two-factor authentication and disallow tokens*.
+One-time setup, already done for `pr-review-desk`: npm can only trust a workflow for a package that exists, so the first version was published by hand (`npm login`, then `npm publish --access public`). Then on npmjs.com, package → **Settings** → **Trusted Publisher** → GitHub Actions, with user `nishadcptn`, repository `pr-review-desk` and workflow `release.yml`. Under **Publishing access**, choose *Require two-factor authentication and disallow tokens*.
 
-The first time the image is pushed, GitHub creates the package as **private**: on the repository page, open **Packages → pr-reviewer → Package settings** and set the visibility to **Public**.
+The first time the image is pushed, GitHub creates the package as **private**: on the repository page, open **Packages → pr-review-desk → Package settings** and set the visibility to **Public**.
 
 To try the npm package before releasing: `npm pack`, then `npx ./pr-review-desk-<version>.tgz`.
 

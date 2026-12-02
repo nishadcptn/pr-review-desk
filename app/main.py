@@ -36,7 +36,7 @@ async def lifespan(app: FastAPI):
     await service.stop()
 
 
-app = FastAPI(title="PR Reviewer", lifespan=lifespan)
+app = FastAPI(title="PR Review Desk", lifespan=lifespan)
 
 # The dashboard must not be usable from other web pages:
 # - Only answer requests addressed to an allowed host name (blocks DNS rebinding).

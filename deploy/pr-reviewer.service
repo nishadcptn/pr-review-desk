@@ -1,7 +1,7 @@
 # systemd user service template. deploy/install.sh fills in the @...@ placeholders
 # and installs it into ~/.config/systemd/user/.
 [Unit]
-Description=PR Reviewer (Claude Code reviews, human-approved comments)
+Description=PR Review Desk (Claude Code reviews, human-approved comments)
 After=network-online.target
 
 [Service]
