@@ -2,7 +2,7 @@
 
 Feature PRs target `release/roadmap-v1`; final release requires maintainer review before merging to main. Check off items only after validated feature PRs merge.
 
-- [ ] Open PR pagination and safe reconciliation
+- [ ] Open PR pagination and safe reconciliation — Awaiting CI ([PR #20](https://github.com/nishadcptn/pr-review-desk/pull/20))
 - [ ] Concurrency-safe finding decisions
 - [ ] Immutable commit snapshots
 - [ ] Integrated diff viewer
@@ -25,3 +25,5 @@ Feature PRs target `release/roadmap-v1`; final release requires maintainer revie
 - [ ] Repository intelligence and cross-PR analysis
 - [ ] Human-approved multi-file fixes
 - [ ] GitLab and Bitbucket adapters
+
+Unchecked items without a stated status are Pending. Confirm merged status against the integration branch's PR history.

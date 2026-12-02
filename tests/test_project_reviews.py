@@ -99,3 +99,80 @@ def test_review_resolves_project_overrides_and_records_auth_mode(
     assert db.row("SELECT status, claude_auth FROM reviews WHERE pr_id = ? ORDER BY id DESC LIMIT 1", (pr_id,)) == {
         "status": "done", "claude_auth": "api_key",
     }
+
+
+@pytest.mark.parametrize("count", [0, 1, 100, 101, 200, 201])
+def test_open_pr_pagination(monkeypatch, count):
+    prs = [{"number": n} for n in range(1, count + 1)]
+    pages = [prs[i:i + 100] for i in range(0, count, 100)]
+    if count % 100 == 0:
+        pages.append([])
+    api = Mock(side_effect=pages)
+    monkeypatch.setattr(github, "gh_api", api)
+
+    assert github.list_open_prs("acme/app") == prs
+    assert api.call_count == len(pages)
+    for page, call in enumerate(api.call_args_list, 1):
+        assert call.args[0].endswith(f"&page={page}")
+
+
+def test_partial_listing_does_not_close_existing_pr(monkeypatch):
+    project_id = make_project("Team")
+    pr = make_pr(project_id, "acme/app", 101)
+    api = Mock(side_effect=[
+        [{"number": n} for n in range(1, 101)],
+        github.GitHubError("second page failed"),
+    ])
+    monkeypatch.setattr(github, "gh_api", api)
+
+    assert Service().poll_all() == []
+    assert db.row("SELECT state FROM pull_requests WHERE id = ?", (pr["pr_id"],))["state"] == "open"
+    assert db.row("SELECT last_error FROM repos WHERE id = ?", (pr["repo_id"],))["last_error"] == "second page failed"
+
+
+def test_open_pr_pagination_rejects_invalid_response(monkeypatch):
+    monkeypatch.setattr(github, "gh_api", Mock(return_value={"message": "unexpected"}))
+    with pytest.raises(github.GitHubError):
+        github.list_open_prs("acme/app")
+
+
+@pytest.mark.parametrize(
+    "activity, expected",
+    [
+        ({101: {"state": "OPEN"}}, "open"),
+        ({101: {"state": "CLOSED"}}, "closed"),
+        ({101: {"state": "MERGED", "merged": True}}, "closed"),
+        ({101: {}}, "open"),
+        ({101: {"state": None}}, "open"),
+        ({101: {"state": "UNKNOWN"}}, "open"),
+        ({}, "open"),
+    ],
+)
+def test_missing_pr_requires_remote_confirmation(monkeypatch, activity, expected):
+    pr = make_pr(make_project("Team"), "acme/app", 101)
+    monkeypatch.setattr(github, "list_open_prs", Mock(return_value=[]))
+    monkeypatch.setattr(github, "fetch_pr_activity", Mock(return_value=activity))
+
+    Service().poll_all()
+
+    assert db.row("SELECT state FROM pull_requests WHERE id = ?", (pr["pr_id"],))["state"] == expected
+
+
+def test_open_pr_pagination_deduplicates_shifted_results(monkeypatch):
+    first_page = [{"number": n} for n in range(1, 101)]
+    second_page = [{"number": 100, "title": "Updated"}, {"number": 101}]
+    monkeypatch.setattr(github, "gh_api", Mock(side_effect=[first_page, second_page]))
+
+    assert github.list_open_prs("acme/app") == first_page[:-1] + second_page
+
+
+@pytest.mark.parametrize("remote_state", [{}, {"state": None}, {"state": "unknown"}])
+def test_review_keeps_pr_open_when_github_state_is_unknown(monkeypatch, remote_state):
+    pr = make_pr(make_project("Team"), "acme/app", 101)
+    db.execute("UPDATE pull_requests SET review_status = 'queued' WHERE id = ?", (pr["pr_id"],))
+    monkeypatch.setattr(github, "get_pr", Mock(return_value=remote_state))
+
+    Service().review_pr(pr["pr_id"])
+
+    row = db.row("SELECT state, review_status FROM pull_requests WHERE id = ?", (pr["pr_id"],))
+    assert row == {"state": "open", "review_status": "failed"}
