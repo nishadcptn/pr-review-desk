@@ -1,0 +1,291 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PR Review Desk: AI code review for GitHub pull requests, with Claude Code</title>
+  <meta name="description" content="PR Review Desk watches your GitHub repositories, has Claude Code review every new pull request, and shows the findings in a dashboard. Nothing is posted until you approve it. Free, open source and self-hosted: npx pr-review-desk.">
+  <meta name="keywords" content="AI code review, GitHub pull requests, Claude Code, code review bot, self-hosted, open source, pull request review">
+  <link rel="canonical" href="https://nishadcptn.github.io/pr-review-desk/">
+  <meta name="theme-color" content="#000000">
+
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="PR Review Desk">
+  <meta property="og:title" content="PR Review Desk: Claude Code reviews your pull requests. You decide what gets posted.">
+  <meta property="og:description" content="Open-source, self-hosted AI code review for GitHub. Every finding waits for your approval. Run it with npx pr-review-desk.">
+  <meta property="og:url" content="https://nishadcptn.github.io/pr-review-desk/">
+  <meta property="og:image" content="https://nishadcptn.github.io/pr-review-desk/og.png">
+  <meta property="og:image:width" content="1280">
+  <meta property="og:image:height" content="640">
+  <meta property="og:image:alt" content="PR Review Desk: Claude Code reviews your pull requests. You decide what gets posted.">
+  <meta name="twitter:card" content="summary_large_image">
+
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
+
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    "name": "PR Review Desk",
+    "description": "Watches your GitHub repositories, has Claude Code review every new pull request, and shows the findings in a dashboard. Nothing is posted until you approve it.",
+    "applicationCategory": "DeveloperApplication",
+    "operatingSystem": "Linux, macOS",
+    "license": "https://opensource.org/licenses/MIT",
+    "url": "https://nishadcptn.github.io/pr-review-desk/",
+    "downloadUrl": "https://www.npmjs.com/package/pr-review-desk",
+    "codeRepository": "https://github.com/nishadcptn/pr-review-desk",
+    "image": "https://nishadcptn.github.io/pr-review-desk/images/overview.png",
+    "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" }
+  }
+  </script>
+
+  <style>
+    :root {
+      color-scheme: light;
+      --bg: #fafafa; --panel: #ffffff; --subtle: #f2f2f2; --border: #eaeaea; --border-strong: #d4d4d4;
+      --fg: #171717; --muted: #666666; --inverse: #ffffff; --accent: #0068d6;
+      --high: #d8212f; --medium: #a35200; --ok: #107d32;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        color-scheme: dark;
+        --bg: #000000; --panel: #0a0a0a; --subtle: #1a1a1a; --border: #262626; --border-strong: #3d3d3d;
+        --fg: #ededed; --muted: #a1a1a1; --inverse: #0a0a0a; --accent: #52a8ff;
+        --high: #ff6166; --medium: #ffb224; --ok: #3ccf6e;
+      }
+    }
+    * { box-sizing: border-box; }
+    html { -webkit-text-size-adjust: 100%; }
+    body {
+      margin: 0; background: var(--bg); color: var(--fg);
+      font: 16px/1.6 "Geist", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+    a { color: inherit; }
+    code, pre { font-family: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace; }
+    :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+    .wrap { max-width: 1080px; margin: 0 auto; padding: 0 24px; }
+
+    header { border-bottom: 1px solid var(--border); background: var(--panel); }
+    header .wrap { display: flex; align-items: center; gap: 12px; height: 60px; }
+    .logo { display: flex; align-items: center; gap: 10px; font-weight: 600; letter-spacing: -0.01em; text-decoration: none; }
+    .mark { width: 28px; height: 28px; border-radius: 6px; background: var(--fg); color: var(--inverse); display: grid; place-items: center; }
+    header nav { margin-left: auto; display: flex; gap: 4px; }
+    header nav a { text-decoration: none; color: var(--muted); font-size: 14px; padding: 6px 10px; border-radius: 6px; }
+    header nav a:hover { color: var(--fg); background: var(--subtle); }
+
+    .hero { padding-top: 88px; padding-bottom: 56px; }
+    .hero h1 {
+      font-size: clamp(36px, 6vw, 64px); line-height: 1.05; letter-spacing: -0.045em; font-weight: 700;
+      margin: 0; max-width: 14ch;
+    }
+    .hero p { font-size: 19px; color: var(--muted); max-width: 60ch; margin: 24px 0 0; }
+    .actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 36px; align-items: center; }
+    .cmd {
+      display: inline-flex; align-items: center; gap: 14px; height: 48px; padding: 0 8px 0 18px;
+      background: var(--fg); color: var(--inverse); border-radius: 8px; font-size: 15px;
+    }
+    .cmd code::before { content: "$ "; opacity: 0.5; }
+    .cmd button {
+      font: 500 13px/1 "Geist", sans-serif; height: 32px; padding: 0 12px; border-radius: 6px; cursor: pointer;
+      border: 1px solid color-mix(in srgb, var(--inverse) 25%, transparent); background: transparent; color: var(--inverse);
+    }
+    .cmd button:hover { background: color-mix(in srgb, var(--inverse) 12%, transparent); }
+    .btn {
+      display: inline-flex; align-items: center; gap: 8px; height: 48px; padding: 0 18px; border-radius: 8px;
+      border: 1px solid var(--border); background: var(--panel); text-decoration: none; font-weight: 500; font-size: 15px;
+    }
+    .btn:hover { border-color: var(--border-strong); }
+    .note { font-size: 13px; color: var(--muted); margin-top: 14px; }
+
+    .shot { margin: 8px 0 0; }
+    .shot img { display: block; width: 100%; height: auto; border-radius: 12px; border: 1px solid var(--border); }
+    .shot figcaption { font-size: 14px; color: var(--muted); margin-top: 12px; }
+
+    section { padding: 72px 0; border-top: 1px solid var(--border); }
+    section h2 { font-size: 30px; letter-spacing: -0.03em; line-height: 1.15; margin: 0 0 12px; font-weight: 600; }
+    section > .wrap > p { color: var(--muted); max-width: 62ch; margin: 0 0 36px; }
+
+    ol.steps { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(4, 1fr); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; background: var(--panel); }
+    ol.steps li { padding: 24px; border-right: 1px solid var(--border); counter-increment: step; }
+    ol.steps li:last-child { border-right: 0; }
+    ol.steps li::before { content: counter(step); font: 500 13px "Geist Mono", monospace; color: var(--muted); display: block; margin-bottom: 14px; }
+    ol.steps h3, .features h3 { font-size: 16px; margin: 0 0 6px; font-weight: 600; letter-spacing: -0.01em; }
+    ol.steps p, .features p { margin: 0; color: var(--muted); font-size: 15px; }
+
+    .features { display: grid; grid-template-columns: repeat(2, 1fr); gap: 0; border-top: 1px solid var(--border); }
+    .features div { padding: 24px 24px 24px 0; border-bottom: 1px solid var(--border); }
+    .features div:nth-child(odd) { padding-right: 40px; }
+
+    table { width: 100%; border-collapse: collapse; font-size: 15px; background: var(--panel); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
+    th, td { text-align: left; padding: 14px 18px; border-bottom: 1px solid var(--border); vertical-align: top; }
+    th { font-weight: 500; color: var(--muted); font-size: 14px; background: var(--subtle); }
+    tr:last-child td { border-bottom: 0; }
+    td code { font-size: 13.5px; background: var(--subtle); border: 1px solid var(--border); border-radius: 5px; padding: 2px 6px; white-space: nowrap; }
+    .table-scroll { overflow-x: auto; }
+
+    ul.plain { margin: 0; padding: 0; list-style: none; display: grid; gap: 14px; max-width: 70ch; }
+    ul.plain li { padding-left: 22px; position: relative; color: var(--muted); }
+    ul.plain li::before { content: ""; position: absolute; left: 4px; top: 11px; width: 6px; height: 6px; border-radius: 50%; background: var(--ok); }
+    ul.plain strong { color: var(--fg); font-weight: 500; }
+
+    footer { border-top: 1px solid var(--border); padding: 36px 0 48px; color: var(--muted); font-size: 14px; }
+    footer .wrap { display: flex; flex-wrap: wrap; gap: 16px 32px; justify-content: space-between; }
+    footer a { text-decoration: none; }
+    footer a:hover { color: var(--fg); }
+
+    @media (max-width: 820px) {
+      .hero { padding-top: 56px; padding-bottom: 40px; }
+      ol.steps { grid-template-columns: 1fr 1fr; }
+      ol.steps li:nth-child(2) { border-right: 0; }
+      ol.steps li:nth-child(-n+2) { border-bottom: 1px solid var(--border); }
+      .features { grid-template-columns: 1fr; }
+      .features div, .features div:nth-child(odd) { padding-right: 0; }
+      header nav a.hide-sm { display: none; }
+    }
+    @media (max-width: 520px) {
+      ol.steps { grid-template-columns: 1fr; }
+      ol.steps li { border-right: 0; border-bottom: 1px solid var(--border); }
+      .cmd { width: 100%; justify-content: space-between; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="wrap">
+      <a class="logo" href="./" aria-label="PR Review Desk home">
+        <span class="mark"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M13 6h3a2 2 0 0 1 2 2v7"/><line x1="6" x2="6" y1="9" y2="21"/></svg></span>
+        PR Review Desk
+      </a>
+      <nav aria-label="Links">
+        <a class="hide-sm" href="#how-it-works">How it works</a>
+        <a class="hide-sm" href="#run-it">Run it</a>
+        <a href="https://github.com/nishadcptn/pr-review-desk">GitHub</a>
+        <a href="https://www.npmjs.com/package/pr-review-desk">npm</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <div class="wrap hero">
+      <h1>Claude Code reviews your pull requests. You decide what gets posted.</h1>
+      <p>PR Review Desk watches your GitHub repositories, has Claude Code review every new pull request, and shows the findings in a dashboard. Nothing reaches GitHub until you accept, edit or decline it. Free, open source, and running on your own machine.</p>
+      <div class="actions">
+        <div class="cmd"><code>npx pr-review-desk</code><button type="button" id="copy" aria-label="Copy the command">Copy</button></div>
+        <a class="btn" href="https://github.com/nishadcptn/pr-review-desk">
+          <svg width="18" height="18" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+          View on GitHub
+        </a>
+      </div>
+      <p class="note">Needs the GitHub CLI and Claude Code, both logged in, and <a href="https://docs.astral.sh/uv/">uv</a>. Comments post as your GitHub account.</p>
+    </div>
+
+    <div class="wrap">
+      <figure class="shot">
+        <picture>
+          <source srcset="images/overview-dark.png" media="(prefers-color-scheme: dark)">
+          <img src="images/overview.png" width="2880" height="1800" alt="The PR Review Desk overview: findings awaiting a decision by severity, open pull requests, review activity per day, and findings waiting in each repository.">
+        </picture>
+        <figcaption>The overview: what's waiting for you, review activity, and findings by severity and repository.</figcaption>
+      </figure>
+    </div>
+
+    <section id="how-it-works">
+      <div class="wrap">
+        <h2>How it works</h2>
+        <p>Nothing to install in your repositories: no GitHub App, workflow or webhook. It uses the <code>gh</code> and <code>claude</code> logins you already have.</p>
+        <ol class="steps">
+          <li><h3>It watches</h3><p>Every 90 seconds it checks your repositories for new pull requests and new commits.</p></li>
+          <li><h3>Claude Code reviews</h3><p>Each PR is checked out and reviewed read-only: Claude can read the code, but can't run commands, edit files or reach GitHub.</p></li>
+          <li><h3>You decide</h3><p>Findings arrive with a severity, file and line, and a suggested fix. Post one as is, edit it first, or decline it.</p></li>
+          <li><h3>It posts for you</h3><p>Accepted findings go on the right line of the PR as review comments from your account. You can approve the PR from the same page.</p></li>
+        </ol>
+      </div>
+    </section>
+
+    <section>
+      <div class="wrap">
+        <h2>Every comment is your call</h2>
+        <p>Review bots that post on their own fill pull requests with noise. Here a person reads every finding before it reaches GitHub, and Claude's suggested fix comes with it.</p>
+        <figure class="shot">
+          <img src="images/pull-request.png" width="2880" height="1800" loading="lazy" alt="A pull request in PR Review Desk: Claude's summary of the change, and findings with severity, file and line, each with Decline, Edit and Accept &amp; post buttons.">
+          <figcaption>A pull request: Claude's summary, the findings, and what other reviewers have done.</figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <section>
+      <div class="wrap">
+        <h2>What it does</h2>
+        <p>Built for one developer on a laptop, and for teams on a server.</p>
+        <div class="features">
+          <div><h3>Reviews every pull request</h3><p>New PRs and new commits are reviewed automatically. Findings you already posted or declined aren't raised again.</p></div>
+          <div><h3>Shows what others are doing</h3><p>Approvals, change requests, comments and replies to your comments, marked as new until you open the PR.</p></div>
+          <div><h3>Projects</h3><p>Group repositories, each with its own dashboard. Pause a project, review only on request, or use a different model.</p></div>
+          <div><h3>Teams, if you want them</h3><p>Sign in with Auth0, Google, GitHub or any OpenID Connect provider. Roles per project, and an audit log of who did what.</p></div>
+          <div><h3>Posts as the right person</h3><p>People who connect GitHub post comments and approvals as themselves. Otherwise a service account posts, crediting them by name.</p></div>
+          <div><h3>Subscription or API key</h3><p>Reviews use your Claude Code login, an Anthropic API key, or the login with the key as a fallback when you hit a usage limit.</p></div>
+        </div>
+      </div>
+    </section>
+
+    <section id="run-it">
+      <div class="wrap">
+        <h2>Run it your way</h2>
+        <p>The same app and settings in every case; only where it runs changes.</p>
+        <div class="table-scroll">
+          <table>
+            <thead><tr><th>Where</th><th>How</th><th>Sign-in</th></tr></thead>
+            <tbody>
+              <tr><td>Your machine, one command</td><td><code>npx pr-review-desk</code></td><td>Off</td></tr>
+              <tr><td>Your machine, in the background</td><td><code>npx pr-review-desk start</code></td><td>Off</td></tr>
+              <tr><td>Docker</td><td><code>docker compose up -d</code></td><td>Off or on</td></tr>
+              <tr><td>A server for your team</td><td><a href="https://github.com/nishadcptn/pr-review-desk/blob/main/docs/server.md">Server guide</a></td><td>On</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section>
+      <div class="wrap">
+        <h2>Safe by default</h2>
+        <p>It runs with your credentials, so it's careful with them.</p>
+        <ul class="plain">
+          <li><strong>Nothing is posted without a click.</strong> Comments and approvals only go to GitHub when someone presses a button.</li>
+          <li><strong>Claude reviews read-only.</strong> No shell, no file edits, no web access, no MCP servers. The PR's own Claude settings and hooks are ignored, and its code is treated as untrusted data.</li>
+          <li><strong>Your code stays with you.</strong> Everything is stored on your machine. Code is only sent to Anthropic by Claude Code during a review, under your own account.</li>
+          <li><strong>Local means local.</strong> Without sign-in it only listens on your machine, and other web pages can't use it.</li>
+        </ul>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="wrap">
+      <div>PR Review Desk is MIT-licensed open source. It isn't affiliated with Anthropic or GitHub.</div>
+      <div style="display:flex; gap:20px; flex-wrap:wrap">
+        <a href="https://github.com/nishadcptn/pr-review-desk">GitHub</a>
+        <a href="https://www.npmjs.com/package/pr-review-desk">npm</a>
+        <a href="https://github.com/nishadcptn/pr-review-desk/blob/main/docs/server.md">Server guide</a>
+        <a href="https://github.com/nishadcptn/pr-review-desk/blob/main/SECURITY.md">Security</a>
+      </div>
+    </div>
+  </footer>
+
+  <script>
+    document.getElementById("copy").addEventListener("click", async (e) => {
+      try {
+        await navigator.clipboard.writeText("npx pr-review-desk");
+        e.target.textContent = "Copied";
+        setTimeout(() => (e.target.textContent = "Copy"), 1500);
+      } catch {
+        e.target.textContent = "Select and copy";
+      }
+    });
+  </script>
+</body>
+</html>

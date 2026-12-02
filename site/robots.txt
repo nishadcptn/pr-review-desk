@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://nishadcptn.github.io/pr-review-desk/sitemap.xml

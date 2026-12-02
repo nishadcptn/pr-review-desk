@@ -1,12 +1,28 @@
 # PR Review Desk
 
-A local service that watches your GitHub repositories and has [Claude Code](https://docs.anthropic.com/en/docs/claude-code) review every new pull request. **Nothing is posted automatically.** You read each finding in a dashboard, then **Accept & post**, **Edit** or **Decline** it. Accepted findings are posted as review comments under your own GitHub account.
+**AI code review for GitHub pull requests, with Claude Code, where you approve every comment.** Open source and self-hosted.
+
+[![npm](https://img.shields.io/npm/v/pr-review-desk)](https://www.npmjs.com/package/pr-review-desk)
+[![CI](https://github.com/nishadcptn/pr-review-desk/actions/workflows/ci.yml/badge.svg)](https://github.com/nishadcptn/pr-review-desk/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+
+```sh
+npx pr-review-desk
+```
+
+PR Review Desk watches your GitHub repositories and has [Claude Code](https://docs.anthropic.com/en/docs/claude-code) review every new pull request. **Nothing is posted automatically.** You read each finding in a dashboard, then **Accept & post**, **Edit** or **Decline** it. Accepted findings are posted as review comments under your own GitHub account.
+
+**Website:** https://nishadcptn.github.io/pr-review-desk/
+
+![The PR Review Desk overview: findings awaiting a decision, open pull requests, review activity per day, and findings by severity and repository](https://raw.githubusercontent.com/nishadcptn/pr-review-desk/main/docs/images/overview.png)
 
 Run it on your own machine with one command, `npx pr-review-desk`, using the `gh` and `claude` logins you already have. Or run it from a clone, in Docker, or [on a server for your team](docs/server.md) with sign-in, projects and roles. You don't install anything in the repositories you watch: no workflow, no webhook.
 
 > PR Review Desk is an independent project. It isn't affiliated with or endorsed by Anthropic or GitHub.
 
 ## Features
+
+![A pull request in PR Review Desk: Claude's summary and findings, each with Decline, Edit and Accept & post](https://raw.githubusercontent.com/nishadcptn/pr-review-desk/main/docs/images/pull-request.png)
 
 - **Automatic reviews.** New pull requests, and new commits on existing ones, are reviewed by Claude Code in a read-only checkout.
 - **You decide what's posted.** Every finding comes with a severity, a file and line, and an optional suggested fix. Post it as is, edit it first, or decline it.
