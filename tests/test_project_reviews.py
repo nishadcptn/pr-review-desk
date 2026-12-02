@@ -202,7 +202,7 @@ def test_review_requeues_superseded_snapshot(monkeypatch, tmp_path, change):
     def review(*args, **kwargs):
         if change == "local_poll":
             db.execute("UPDATE pull_requests SET head_sha = ? WHERE id = ?", (new_head, pr_id))
-        return {"findings": []}
+        return {"findings": [], "summary": "", "cost_usd": None, "duration_ms": None, "claude_auth": None}
 
     run = Mock(side_effect=review)
     monkeypatch.setattr(reviewer, "run_review", run)

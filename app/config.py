@@ -78,6 +78,10 @@ GITHUB_CLIENT_SECRET = os.environ.get("PRR_GITHUB_CLIENT_SECRET", "")
 GITHUB_LOGIN_SCOPES = os.environ.get("PRR_GITHUB_LOGIN_SCOPES", "read:user user:email")
 GITHUB_POST_SCOPES = os.environ.get("PRR_GITHUB_POST_SCOPES", "read:user user:email repo")
 
+# ---------------------------------------------------------------- Review providers
+
+REVIEW_PROVIDER = os.environ.get("PRR_REVIEW_PROVIDER", "claude").strip().lower()
+
 # ---------------------------------------------------------------- Claude
 
 # login: Claude Code's own login (subscription). api_key: ANTHROPIC_API_KEY.
@@ -96,10 +100,14 @@ MAX_DIFF_CHARS = 150_000
 
 def problems() -> list[str]:
     """Configuration mistakes that should stop the server from starting."""
+    from .review_providers import PROVIDERS
+
     errors = []
-    if CLAUDE_AUTH not in ("login", "api_key", "auto"):
+    if REVIEW_PROVIDER not in PROVIDERS:
+        errors.append(f"PRR_REVIEW_PROVIDER must be one of: {', '.join(sorted(PROVIDERS))}")
+    if REVIEW_PROVIDER == "claude" and CLAUDE_AUTH not in ("login", "api_key", "auto"):
         errors.append("PRR_CLAUDE_AUTH must be login, api_key or auto")
-    if CLAUDE_AUTH in ("api_key", "auto") and not ANTHROPIC_API_KEY:
+    if REVIEW_PROVIDER == "claude" and CLAUDE_AUTH in ("api_key", "auto") and not ANTHROPIC_API_KEY:
         errors.append(f"PRR_CLAUDE_AUTH={CLAUDE_AUTH} needs ANTHROPIC_API_KEY (or PRR_ANTHROPIC_API_KEY)")
     loopback = HOST in ("127.0.0.1", "localhost", "::1")
     if not AUTH_ENABLED and not loopback and not ALLOW_UNAUTHENTICATED_NETWORK:

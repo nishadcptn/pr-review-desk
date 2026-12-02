@@ -34,3 +34,8 @@
 - The integrated diff viewer has paginated GitHub files, bounded patches, and inline finding annotations. 110 backend tests, Ruff and the frontend build passed. Complete source syntax highlighting and verify both themes, mobile layout and keyboard navigation before integration.
 
 - Task 04 syntax highlighting and headless Chromium component checks completed. Desktop light and mobile dark passed file navigation, pagination, inline annotations, keyboard opening, and layout checks. npm audit reported zero vulnerabilities.
+
+## Task 05 continuation
+
+- Task 04 merged through PR #24 at bcd8fd12ba795f98733384a866dd6c3b14c174b4. Four of 23 items merged.
+- Task 05 adds a provider contract and keeps Claude as the default. Local validation passed 112 backend tests and Ruff. Task 06 can extend the provider registry with independently configured adapters.

@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from uuid import uuid4
 
-from . import db, github, reviewer
+from . import config, db, github, review_providers, reviewer
 
 log = logging.getLogger("pr_reviewer")
 
@@ -291,14 +291,14 @@ class Service:
             live = github.get_pr(full_name, number)
             if live.get("state") == "closed":
                 db.execute("UPDATE pull_requests SET state = 'closed' WHERE id = ?", (pr_id,))
-                raise reviewer.ReviewError("The PR is no longer open")
+                raise review_providers.ReviewProviderError("The PR is no longer open")
             if live.get("state") != "open":
-                raise reviewer.ReviewError("GitHub did not confirm that the PR is open")
+                raise review_providers.ReviewProviderError("GitHub did not confirm that the PR is open")
 
             head_sha = live["head"]["sha"]
             base_sha = live["base"]["sha"]
             if not all(re.fullmatch(r"[0-9a-f]{40}", sha) for sha in (head_sha, base_sha)):
-                raise reviewer.ReviewError("GitHub returned invalid commit IDs")
+                raise review_providers.ReviewProviderError("GitHub returned invalid commit IDs")
             if head_sha != pr["head_sha"]:
                 return self._requeue_snapshot(pr_id, review_id, pr["head_sha"], head_sha)
 
@@ -307,15 +307,21 @@ class Service:
                     latest = github.get_pr(full_name, number)
                     if latest.get("state") == "open":
                         return self._requeue_snapshot(pr_id, review_id, head_sha, latest["head"]["sha"])
-                    raise reviewer.ReviewError("The PR is no longer open")
+                    raise review_providers.ReviewProviderError("The PR is no longer open")
                 diff = github.local_diff(worktree, base_sha, head_sha)
                 lines = github.commentable_lines(diff)
-                prompt = reviewer.build_prompt(full_name, live, diff, github.changed_files(diff))
-                result = reviewer.run_review(worktree, prompt, model=model, effort=effort)
+                provider = review_providers.get_provider(config.REVIEW_PROVIDER)
+                prompt = reviewer.build_prompt(
+                    full_name, live, diff, github.changed_files(diff),
+                    reads_worktree=provider.capabilities.reads_worktree,
+                )
+                result = provider.review(review_providers.ReviewRequest(
+                    worktree, prompt, model, effort if provider.capabilities.accepts_effort else "",
+                ))
 
             latest = github.get_pr(full_name, number)
             if latest.get("state") != "open":
-                raise reviewer.ReviewError("GitHub no longer confirms that the PR is open")
+                raise review_providers.ReviewProviderError("GitHub no longer confirms that the PR is open")
             if (latest["head"]["sha"], latest["base"]["sha"]) != (head_sha, base_sha):
                 return self._requeue_snapshot(pr_id, review_id, head_sha, latest["head"]["sha"])
 
@@ -323,17 +329,17 @@ class Service:
                 conn.execute("BEGIN IMMEDIATE")
                 current = conn.execute("SELECT head_sha, state FROM pull_requests WHERE id = ?", (pr_id,)).fetchone()
                 if not current or current["state"] != "open":
-                    raise reviewer.ReviewError("The PR is no longer open locally")
+                    raise review_providers.ReviewProviderError("The PR is no longer open locally")
                 if current["head_sha"] != head_sha:
                     self._expire_findings(conn, pr_id, current["head_sha"])
                     self._mark_snapshot_superseded(conn, pr_id, review_id)
                     return True
-                stored = self._write_findings(conn, pr_id, review_id, head_sha, result["findings"], lines)
+                stored = self._write_findings(conn, pr_id, review_id, head_sha, result.findings, lines)
                 conn.execute(
                     "UPDATE reviews SET status = 'done', summary = ?, finding_count = ?, "
                     "cost_usd = ?, duration_ms = ?, claude_auth = ?, finished_at = ? WHERE id = ?",
-                    (result["summary"], stored, result["cost_usd"], result["duration_ms"],
-                     result["claude_auth"], now(), review_id),
+                    (result.summary, stored, result.cost_usd, result.duration_ms,
+                     result.auth_mode, now(), review_id),
                 )
                 conn.execute(
                     "UPDATE pull_requests SET review_status = 'done', reviewed_sha = ? WHERE id = ?",
@@ -349,7 +355,7 @@ class Service:
 
     def _requeue_snapshot(self, pr_id: int, review_id: int, head_sha: str, latest_sha: str) -> bool:
         if not re.fullmatch(r"[0-9a-f]{40}", latest_sha):
-            raise reviewer.ReviewError("GitHub returned an invalid head commit")
+            raise review_providers.ReviewProviderError("GitHub returned an invalid head commit")
         with db.tx() as conn:
             conn.execute("UPDATE pull_requests SET head_sha = ? WHERE id = ? AND head_sha IS ?",
                          (latest_sha, pr_id, head_sha))

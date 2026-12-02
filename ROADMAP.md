@@ -5,8 +5,8 @@ Feature PRs target `release/roadmap-v1`; final release requires maintainer revie
 - [x] Open PR pagination and safe reconciliation — Merged ([PR #20](https://github.com/nishadcptn/pr-review-desk/pull/20))
 - [x] Concurrency-safe finding decisions — Merged
 - [x] Immutable commit snapshots — Merged
-- [ ] Integrated diff viewer — In Progress
-- [ ] Provider-neutral AI architecture
+- [x] Integrated diff viewer — Merged
+- [ ] Provider-neutral AI architecture — In Progress
 - [ ] Codex, Gemini and local adapters
 - [ ] Frontend and E2E tests
 - [ ] Configurable review rules

@@ -123,3 +123,21 @@ def test_auto_does_not_retry_without_a_key_or_for_invalid_findings(monkeypatch, 
 
     assert exc_info.value is error
     assert calls == [False]
+
+
+def test_unknown_review_provider_is_rejected_at_startup(monkeypatch):
+    monkeypatch.setattr(config, "REVIEW_PROVIDER", "missing")
+    assert any("PRR_REVIEW_PROVIDER" in problem for problem in config.problems())
+
+
+def test_claude_provider_translates_runner_result(monkeypatch, tmp_path):
+    from app import review_providers
+
+    monkeypatch.setattr(reviewer, "run_review", lambda *args, **kwargs: {
+        "summary": "Summary", "findings": [], "cost_usd": 0.5, "duration_ms": 150, "claude_auth": "login",
+    })
+    provider = review_providers.get_provider("claude")
+    assert provider.capabilities.reads_worktree
+    assert provider.review(review_providers.ReviewRequest(tmp_path, "Prompt")) == review_providers.ReviewResult(
+        "Summary", [], 0.5, 150, "login",
+    )
