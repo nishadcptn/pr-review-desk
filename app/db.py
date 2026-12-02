@@ -260,6 +260,7 @@ ADDED_COLUMNS = {
     "reviews": {
         "impact": "TEXT",
         "jira_assessment": "TEXT",
+        "qa_plan": "TEXT",
         "lease_owner": "TEXT",
         "lease_until": "INTEGER",
         "claude_auth": "TEXT",              # login | api_key

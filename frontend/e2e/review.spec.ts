@@ -63,6 +63,10 @@ test("requests a review and submits an explicit finding decision", async ({ page
       project, permissions, activity: [], chat_enabled: true,
       reviews: [{
         id: 1, status: "done", head_sha: sha, summary: "The parser accepts empty input.",
+        qa_plan: [{
+          category: "Regression", scenario: "Upgrade a representative database.",
+          expected: "Existing records remain readable.", paths: ["app/db.py"],
+        }],
         jira_assessment: {
           issues: [{ key: "APP-12", status: "missing", criteria: "" }],
           assessment: null,
@@ -89,10 +93,13 @@ test("requests a review and submits an explicit finding decision", async ({ page
   await page.getByText("Change impact", { exact: true }).click();
   await expect(page.getByText("Changed areas from the diff")).toBeVisible();
   await expect(page.getByText("Potential impact based on paths")).toBeVisible();
-  await expect(page.getByText("app/db.py", { exact: true })).toBeVisible();
+  await expect(page.locator("code").getByText("app/db.py", { exact: true })).toBeVisible();
   await page.getByText("Jira acceptance criteria", { exact: true }).click();
   await expect(page.getByText("APP-12", { exact: true })).toBeVisible();
   await expect(page.getByText("No acceptance criteria found.")).toBeVisible();
+  await page.getByText("Proposed QA test plan", { exact: true }).click();
+  await expect(page.getByText(/These tests have not been run/)).toBeVisible();
+  await expect(page.getByText(/Existing records remain readable/)).toBeVisible();
   const diff = page.getByRole("button", { name: /changed files/ });
   await expect(diff).toHaveAttribute("aria-expanded", "false");
   await diff.focus();

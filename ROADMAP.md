@@ -16,8 +16,8 @@ Feature PRs target `release/roadmap-v1`; final release requires maintainer revie
 - [x] Paginated inbox and filters — Merged
 - [x] Persistent review feedback — Merged
 - [x] Risk and impact analysis — Merged
-- [ ] Jira acceptance criteria — In Progress
-- [ ] QA test plans
+- [x] Jira acceptance criteria — Merged
+- [ ] QA test plans — In Progress
 - [ ] Multi-agent verification
 - [ ] Usage budgets and observability
 - [ ] Pinned CLI versions
