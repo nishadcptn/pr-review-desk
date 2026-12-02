@@ -127,13 +127,13 @@ GitHub counts an approval from this account as the bot's approval. If your branc
 | `login` | Claude Code's own login (a Claude subscription). |
 | `auto` | The login first, then the API key if that fails, for example at a usage limit. |
 
-To use a Claude login in Docker, log in on the host with `claude`, then mount the credentials file into the container (add to `docker-compose.yml`):
+To use a Claude login in Docker, log the container in once. The login is kept in the data volume (`/data/claude`), so it survives upgrades:
 
-```yaml
-    volumes:
-      - pr-reviewer-data:/data
-      - ~/.claude/.credentials.json:/home/app/.claude/.credentials.json:ro
+```sh
+docker compose exec -it pr-reviewer claude    # type /login, follow the link, then /exit
 ```
+
+Don't mount your own `~/.claude` credentials into the container: the container and your own `claude` would refresh the same login and sign each other out.
 
 Check that your Claude plan's terms allow it before running reviews for a team on one person's subscription. An API key, or a Claude Team or Enterprise plan, is the safe choice.
 

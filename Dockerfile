@@ -35,7 +35,9 @@ RUN uv sync --frozen --no-dev --no-cache
 COPY --from=dashboard /src/frontend/dist frontend/dist
 
 USER app
+# Claude Code keeps its login with the data, so it survives rebuilds.
 ENV PRR_DATA_DIR=/data \
+    CLAUDE_CONFIG_DIR=/data/claude \
     PRR_HOST=0.0.0.0 \
     PRR_PORT=8484 \
     PATH=/app/.venv/bin:$PATH
