@@ -129,18 +129,53 @@ def build_prompt(
 
 def run_review(cwd: Path, prompt: str, *, model: str = "", effort: str = "") -> dict[str, Any]:
     """Review with the Claude login, the API key, or the login then the key (PRR_CLAUDE_AUTH)."""
+    return _with_claude_auth(lambda key: _run_claude(cwd, prompt, model, effort, use_api_key=key))
+
+
+def run_answer(cwd: Path, prompt: str, model: str) -> str:
+    _, output = _with_claude_auth(
+        lambda key: _claude_response(cwd, prompt, model, "", use_api_key=key, schema=ANSWER_SCHEMA, tools=""),
+    )
+    return output["answer"]
+
+
+def _with_claude_auth(run):
     if config.CLAUDE_AUTH == "api_key":
-        return _run_claude(cwd, prompt, model, effort, use_api_key=True)
+        return run(True)
     try:
-        return _run_claude(cwd, prompt, model, effort, use_api_key=False)
+        return run(False)
     except ClaudeRunError:
         if config.CLAUDE_AUTH != "auto" or not config.ANTHROPIC_API_KEY:
             raise
         log.warning("Claude Code failed with its login; retrying with the API key")
-        return _run_claude(cwd, prompt, model, effort, use_api_key=True)
+        return run(True)
+
+
+ANSWER_SCHEMA = {
+    "type": "object",
+    "properties": {"answer": {"type": "string"}},
+    "required": ["answer"],
+    "additionalProperties": False,
+}
 
 
 def _run_claude(cwd: Path, prompt: str, model: str, effort: str, *, use_api_key: bool) -> dict[str, Any]:
+    data, output = _claude_response(
+        cwd, prompt, model, effort, use_api_key=use_api_key, schema=FINDINGS_SCHEMA, tools="Read,Grep,Glob",
+    )
+    return {
+        "summary": str(output.get("summary", "")).strip(),
+        "findings": [f for f in (_clean(f) for f in output.get("findings", [])) if f],
+        "cost_usd": data.get("total_cost_usd"),
+        "duration_ms": data.get("duration_ms"),
+        "claude_auth": "api_key" if use_api_key else "login",
+    }
+
+
+
+def _claude_response(
+    cwd: Path, prompt: str, model: str, effort: str, *, use_api_key: bool, schema: dict, tools: str,
+) -> tuple[dict, dict]:
     # Control which credentials Claude Code uses: an ANTHROPIC_API_KEY in the environment
     # would otherwise take priority over its login.
     excluded_keys = {
@@ -153,11 +188,11 @@ def _run_claude(cwd: Path, prompt: str, model: str, effort: str, *, use_api_key:
     cmd = [
         config.CLAUDE_BIN, "-p",
         "--output-format", "json",
-        "--json-schema", json.dumps(FINDINGS_SCHEMA),
+        "--json-schema", json.dumps(schema),
         # Read-only: no shell, no edits, no web, no MCP servers, and the
         # checked-out repo's own .claude settings and hooks are ignored.
         "--restricted",
-        "--tools", "Read,Grep,Glob",
+        "--tools", tools,
         "--permission-prompts", "none",
         "--strict-mcp-config",
         "--disable-slash-commands",
@@ -194,13 +229,7 @@ def _run_claude(cwd: Path, prompt: str, model: str, effort: str, *, use_api_key:
         except json.JSONDecodeError:
             raise ReviewError("Claude Code did not return findings in the expected format")
 
-    return {
-        "summary": str(output.get("summary", "")).strip(),
-        "findings": [f for f in (_clean(f) for f in output.get("findings", [])) if f],
-        "cost_usd": data.get("total_cost_usd"),
-        "duration_ms": data.get("duration_ms"),
-        "claude_auth": "api_key" if use_api_key else "login",
-    }
+    return data, output
 
 
 def _clean(f: dict) -> dict | None:

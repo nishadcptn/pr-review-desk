@@ -180,3 +180,7 @@ Set `PRR_REVIEW_PROVIDER` on the server and restart it. Claude remains the defau
 | `ollama` | A locally installed Ollama model and server in the same network namespace. Set `PRR_PROVIDER_MODEL` to the model name and optionally set `PRR_OLLAMA_PORT` (default `11434`). Use a downloaded local model. |
 
 For Codex, Gemini, and Ollama, `PRR_PROVIDER_MODEL` overrides the adapter's default; a model selected in the dashboard or project takes precedence. Clear any previous Claude-specific model override when switching. These adapters receive the supplied PR metadata and bounded diff plus review instructions. They have no application tools or worktree access. Select a hosted adapter only if you are authorized to share that repository's code with its provider. In Docker, loopback is inside the container network namespace.
+
+### Contextual PR chat
+
+Set `PRR_PR_CHAT=1` and restart to enable chat for users who can request reviews. Answers use the configured review provider, current-commit findings, and bounded patches from the first 20 changed files. The model receives no application tools or worktree access. Enabling chat can consume provider quota and sends repository context to the configured provider, so enable it only for repositories approved for that provider. The application stores up to 25 turns per user and project per PR in SQLite and supplies up to six recent turns for context.

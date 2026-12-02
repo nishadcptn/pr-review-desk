@@ -4,6 +4,7 @@ import json
 import re
 from dataclasses import dataclass
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from time import monotonic
 from typing import Protocol
 
@@ -42,6 +43,8 @@ class ReviewProvider(Protocol):
 
     def review(self, request: ReviewRequest) -> ReviewResult: ...
 
+    def answer(self, prompt: str, model: str) -> str: ...
+
 
 class ClaudeProvider:
     capabilities = ReviewCapabilities(reads_worktree=True, accepts_effort=True)
@@ -58,6 +61,14 @@ class ClaudeProvider:
             duration_ms=result["duration_ms"],
             auth_mode=result["claude_auth"],
         )
+
+
+    def answer(self, prompt: str, model: str) -> str:
+        try:
+            with TemporaryDirectory(prefix="prr-chat-") as directory:
+                return reviewer.run_answer(Path(directory), prompt, model)
+        except (reviewer.ReviewError, KeyError, TypeError):
+            raise ReviewProviderError("Claude Code could not answer the question") from None
 
 
 class PromptProvider:
@@ -86,12 +97,21 @@ class PromptProvider:
         return ReviewResult(str(result.get("summary", "")).strip(), findings,
                             duration_ms=int((monotonic() - started) * 1000))
 
-    def complete(self, model: str, prompt: str) -> str:
+    def answer(self, prompt: str, model: str) -> str:
+        try:
+            result = json.loads(self.complete(
+                model or config.PROVIDER_MODEL, prompt, schema=reviewer.ANSWER_SCHEMA,
+            ))
+            return result["answer"]
+        except (review_http.ProviderHTTPError, ValueError, KeyError, TypeError, IndexError, AttributeError):
+            raise ReviewProviderError("The review provider could not answer the question") from None
+
+    def complete(self, model: str, prompt: str, *, schema: dict = reviewer.FINDINGS_SCHEMA) -> str:
         raise NotImplementedError
 
 
 class CodexProvider(PromptProvider):
-    def complete(self, model: str, prompt: str) -> str:
+    def complete(self, model: str, prompt: str, *, schema: dict = reviewer.FINDINGS_SCHEMA) -> str:
         response = review_http.post_json(
             "https://api.openai.com/v1/responses",
             {"model": model or "gpt-5.3-codex", "input": prompt, "store": False},
@@ -105,7 +125,7 @@ class CodexProvider(PromptProvider):
 
 
 class GeminiProvider(PromptProvider):
-    def complete(self, model: str, prompt: str) -> str:
+    def complete(self, model: str, prompt: str, *, schema: dict = reviewer.FINDINGS_SCHEMA) -> str:
         model = model or "gemini-2.5-flash"
         if not re.fullmatch(r"[A-Za-z0-9._-]+", model):
             raise ReviewProviderError("Invalid Gemini model name")
@@ -115,7 +135,7 @@ class GeminiProvider(PromptProvider):
                 "contents": [{"parts": [{"text": prompt}]}],
                 "generationConfig": {
                     "responseMimeType": "application/json",
-                    "responseJsonSchema": reviewer.FINDINGS_SCHEMA,
+                    "responseJsonSchema": schema,
                 },
             },
             {"x-goog-api-key": config.GEMINI_API_KEY},
@@ -124,13 +144,13 @@ class GeminiProvider(PromptProvider):
 
 
 class OllamaProvider(PromptProvider):
-    def complete(self, model: str, prompt: str) -> str:
+    def complete(self, model: str, prompt: str, *, schema: dict = reviewer.FINDINGS_SCHEMA) -> str:
         if not model:
             raise ReviewProviderError("Ollama requires a locally installed model name")
         response = review_http.post_json(
             f"http://127.0.0.1:{config.OLLAMA_PORT}/api/chat",
             {"model": model, "messages": [{"role": "user", "content": prompt}], "stream": False,
-             "format": reviewer.FINDINGS_SCHEMA},
+             "format": schema},
             {},
         )
         return response["message"]["content"]

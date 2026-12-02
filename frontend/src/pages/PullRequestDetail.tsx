@@ -9,6 +9,7 @@ import { formatCost, formatDuration, shortSha, timeAgo } from "../format";
 import { NewReviewBadge, PrIcon, pullsLink } from "./PullRequests";
 import { ActivityItem, PrStateChips } from "../components/activity";
 import { useSession } from "../session";
+import { PullRequestChat } from "../components/PullRequestChat";
 import { PullRequestDiff } from "../components/PullRequestDiff";
 
 interface Detail {
@@ -18,6 +19,7 @@ interface Detail {
   activity: Activity[];
   project: { id: number; name: string; require_own_github: boolean };
   permissions: Permission[];
+  chat_enabled?: boolean;
 }
 
 const TABS: { key: FindingStatus; label: string }[] = [
@@ -156,6 +158,7 @@ export default function PullRequestDetail() {
       <GitHubStatus pr={pr} pending={counts.pending} />
       <ReviewSummary pr={pr} latest={latest} />
       <PullRequestDiff key={pr.id} pr={pr} findings={data.findings} />
+      {data.chat_enabled && <PullRequestChat key={pr.id} prId={pr.id} headSha={pr.head_sha} />}
 
       <div className="mt-8 mb-3 flex flex-wrap items-center justify-between gap-3">
         <div className="flex gap-1 border-b border-border">

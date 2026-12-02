@@ -80,6 +80,7 @@ GITHUB_POST_SCOPES = os.environ.get("PRR_GITHUB_POST_SCOPES", "read:user user:em
 
 # ---------------------------------------------------------------- Review providers
 
+PR_CHAT_ENABLED = _flag("PRR_PR_CHAT")
 REVIEW_PROVIDER = os.environ.get("PRR_REVIEW_PROVIDER", "claude").strip().lower()
 OPENAI_API_KEY = os.environ.get("PRR_OPENAI_API_KEY") or os.environ.get("OPENAI_API_KEY", "")
 GEMINI_API_KEY = os.environ.get("PRR_GEMINI_API_KEY") or os.environ.get("GEMINI_API_KEY", "")
