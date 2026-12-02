@@ -13,7 +13,7 @@ Thanks for your interest in PR Reviewer! Bug reports, ideas and pull requests ar
 You need Python 3.11+, [uv](https://docs.astral.sh/uv/), Node.js 22+, and logged-in `gh` and `claude` CLIs.
 
 ```sh
-git clone https://github.com/<you>/pr-reviewer.git
+git clone https://github.com/nishadcptn/pr-reviewer.git
 cd pr-reviewer
 uv sync
 (cd frontend && npm ci)

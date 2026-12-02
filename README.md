@@ -27,7 +27,7 @@ It runs entirely on your machine, using the `gh` and `claude` logins you already
 ## Quick start
 
 ```sh
-git clone https://github.com/<you>/pr-reviewer.git
+git clone https://github.com/nishadcptn/pr-reviewer.git
 cd pr-reviewer
 uv sync
 (cd frontend && npm ci && npm run build)
