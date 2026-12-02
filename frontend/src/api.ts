@@ -177,6 +177,8 @@ export interface Finding {
   suggestion: string | null;
   in_diff: number;
   status: FindingStatus;
+  lifecycle?: "new" | "persistent" | "resolved" | null;
+  previous_finding_id?: number | null;
   posted_body: string | null;
   comment_url: string | null;
   error: string | null;

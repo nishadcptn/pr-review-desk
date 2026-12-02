@@ -53,7 +53,7 @@ test("requests a review and submits an explicit finding decision", async ({ page
       },
       project, permissions, reviews: [], activity: [],
       findings: [{
-        id: 8, title: "Handle empty input", body: "Cover the empty case.", status,
+        id: 8, title: "Handle empty input", body: "Cover the empty case.", status, lifecycle: "persistent",
         severity: "medium", path: "parser.py", line: 2, in_diff: 1, head_sha: sha,
         comment_url: status === "posted" ? "https://github.com/example/tool/pull/24#discussion_r1" : null,
       }],
@@ -72,6 +72,7 @@ test("requests a review and submits an explicit finding decision", async ({ page
   await page.keyboard.press("Enter");
   const patch = page.getByRole("region", { name: "Diff for parser.py" });
   await expect(patch.getByText("Handle empty input")).toBeVisible();
+  await expect(page.getByText(/Also found in the previous review/)).toBeVisible();
   await expect(patch.locator(".hljs-keyword").filter({ hasText: "return" })).toContainText("return");
   await expect(diff).toHaveAttribute("aria-expanded", "true");
   await expect(page.getByRole("main")).toBeVisible();
