@@ -1,15 +1,17 @@
 import { Link } from "react-router-dom";
 import { ExternalLink, History as HistoryIcon } from "lucide-react";
-import { useApi, type HistoryItem } from "../api";
+import { useApi, withProject, type HistoryItem } from "../api";
 import { Badge, Card, EmptyState, ErrorBanner, LoadingBlock, PageHeader, SeverityBadge } from "../components/ui";
 import { timeAgo } from "../format";
+import { useSession } from "../session";
 
 export default function History() {
-  const { data, error } = useApi<HistoryItem[]>("/history", 15000);
+  const { me, projectId } = useSession();
+  const { data, error } = useApi<HistoryItem[]>(withProject("/history", projectId), 15000, true);
 
   return (
     <>
-      <PageHeader title="History" description="Every finding you accepted or declined." />
+      <PageHeader title="History" description={`Every finding ${me.auth_enabled ? "that was" : "you"} accepted or declined.`} />
       {error && <ErrorBanner>{error}</ErrorBanner>}
       <Card>
         {!data ? (
@@ -26,6 +28,7 @@ export default function History() {
                   <th className="px-5 py-3 font-medium">Decision</th>
                   <th className="px-3 py-3 font-medium">Finding</th>
                   <th className="px-3 py-3 font-medium">Pull request</th>
+                  {me.auth_enabled && <th className="px-3 py-3 font-medium">By</th>}
                   <th className="px-3 py-3 font-medium">When</th>
                   <th className="px-5 py-3" />
                 </tr>
@@ -56,6 +59,12 @@ export default function History() {
                         {h.full_name} #{h.number}
                       </div>
                     </td>
+                    {me.auth_enabled && (
+                      <td className="px-3 py-3 text-muted">
+                        <div className="whitespace-nowrap">{h.decided_by ?? "—"}</div>
+                        {h.posted_as && <div className="text-xs whitespace-nowrap">as {h.posted_as}</div>}
+                      </td>
+                    )}
                     <td className="px-3 py-3 whitespace-nowrap text-muted">{timeAgo(h.decided_at)}</td>
                     <td className="px-5 py-3 text-right">
                       {h.comment_url && (

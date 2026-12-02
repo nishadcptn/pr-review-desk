@@ -147,14 +147,16 @@ def list_members(request: Request, project_id: int):
 def set_member(request: Request, project_id: int, user_id: int, body: SetRole):
     user = current(request)
     require(user, project_id, "manage")
-    if not db.row("SELECT 1 FROM users WHERE id = ?", (user_id,)):
+    member = db.row("SELECT email FROM users WHERE id = ?", (user_id,))
+    if not member:
         raise HTTPException(404, "User not found")
     db.execute(
         "INSERT INTO memberships (user_id, project_id, role) VALUES (?, ?, ?) "
         "ON CONFLICT(user_id, project_id) DO UPDATE SET role = excluded.role",
         (user_id, project_id, body.role),
     )
-    audit(user, "member.set", project_id=project_id, detail={"user_id": user_id, "role": body.role})
+    audit(user, "member.set", project_id=project_id,
+          detail={"user_id": user_id, "email": member["email"], "role": body.role})
     return {"ok": True}
 
 
@@ -162,8 +164,10 @@ def set_member(request: Request, project_id: int, user_id: int, body: SetRole):
 def remove_member(request: Request, project_id: int, user_id: int):
     user = current(request)
     require(user, project_id, "manage")
+    member = db.row("SELECT email FROM users WHERE id = ?", (user_id,))
     db.execute("DELETE FROM memberships WHERE user_id = ? AND project_id = ?", (user_id, project_id))
-    audit(user, "member.remove", project_id=project_id, detail={"user_id": user_id})
+    audit(user, "member.remove", project_id=project_id,
+          detail={"user_id": user_id, "email": member["email"] if member else None})
 
 
 # ---------------------------------------------------------------- users
@@ -236,7 +240,8 @@ def update_user(request: Request, user_id: int, body: UpdateUser):
     )
     if body.disabled:
         auth.end_sessions(user_id)
-    audit(user, "user.update", detail={"user_id": user_id, **changes})
+    target = db.row("SELECT email FROM users WHERE id = ?", (user_id,))
+    audit(user, "user.update", detail={"user_id": user_id, "email": target["email"] if target else None, **changes})
     return db.row("SELECT id, email, name, is_admin, disabled FROM users WHERE id = ?", (user_id,))
 
 

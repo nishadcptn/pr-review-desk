@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef } from "react";
 import { Link, useLocation, useSearchParams } from "react-router-dom";
 import { GitMerge, GitPullRequest, GitPullRequestClosed, GitPullRequestDraft, Search, Sparkles, X } from "lucide-react";
-import { useApi, type PullRequest, type Repo, type Status } from "../api";
+import { useApi, withProject, type PullRequest, type Repo } from "../api";
 import { AuthorChip, Badge, Card, EmptyState, ErrorBanner, LoadingBlock, PageHeader, ReviewStatusBadge, SeverityCounts, cx, inputClass } from "../components/ui";
 import { timeAgo } from "../format";
 import { PrStateChips } from "../components/activity";
+import { useSession } from "../session";
 
 const FILTERS = {
   all: { label: "Everything", test: () => true },
@@ -58,11 +59,11 @@ export default function PullRequests() {
     }
   }, [params, location.search, setParams]);
 
-  const { data: status } = useApi<Status>("/status", 0);
-  const { data: repos } = useApi<Repo[]>("/repos", 0);
-  const path = `/prs?state=${state}${repoId ? `&repo_id=${repoId}` : ""}`;
+  const session = useSession();
+  const { data: repos } = useApi<Repo[]>(withProject("/repos", session.projectId), 0, true);
+  const path = withProject(`/prs?state=${state}${repoId ? `&repo_id=${repoId}` : ""}`, session.projectId);
   const { data: prs, error } = useApi<PullRequest[]>(path, 5000, true);
-  const me = status?.gh_user ?? null;
+  const me = session.me.auth_enabled ? session.me.user.github_login : session.me.service_github_user;
 
   const setParam = (key: string, value: string) => {
     const next = new URLSearchParams(params);

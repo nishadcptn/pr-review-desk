@@ -2,6 +2,13 @@ import { useEffect, useState, type FormEvent } from "react";
 import { CircleAlert, CircleCheck, RefreshCw } from "lucide-react";
 import { api, useApi, type Settings as SettingsData, type Status } from "../api";
 import { Button, Card, CardHeader, ErrorBanner, Field, LoadingBlock, PageHeader, Toggle, inputClass, useToast } from "../components/ui";
+import { useSession } from "../session";
+
+const CLAUDE_AUTH: Record<string, string> = {
+  login: "Claude Code's login (subscription)",
+  api_key: "API key (billed per use)",
+  auto: "Claude Code's login, then the API key if that fails",
+};
 
 const EFFORTS = ["", "low", "medium", "high", "xhigh", "max"];
 
@@ -11,6 +18,8 @@ export default function Settings() {
   const [form, setForm] = useState<SettingsData | null>(null);
   const [saving, setSaving] = useState(false);
   const [checking, setChecking] = useState(false);
+  const { me } = useSession();
+  const canEdit = !me.auth_enabled || me.user.is_admin;
   const toast = useToast();
 
   useEffect(() => {
@@ -41,7 +50,10 @@ export default function Settings() {
 
   return (
     <>
-      <PageHeader title="Settings" />
+      <PageHeader
+        title="Settings"
+        description={canEdit ? "Defaults for every project. Projects can override the review settings." : "Only administrators can change these."}
+      />
       {error && <ErrorBanner>{error}</ErrorBanner>}
       <div className="grid gap-6 lg:grid-cols-5">
         <Card className="lg:col-span-3">
@@ -50,6 +62,7 @@ export default function Settings() {
             <LoadingBlock />
           ) : (
             <form onSubmit={save} className="space-y-5 p-5">
+              <fieldset disabled={!canEdit} className="space-y-5">
               <Field label="Check for new pull requests every" hint="In seconds, between 30 and 3600.">
                 <input
                   type="number"
@@ -77,13 +90,16 @@ export default function Settings() {
                   <div className="text-sm font-medium">Review draft pull requests</div>
                   <div className="text-[13px] text-muted">When off, drafts are reviewed once they're marked ready for review.</div>
                 </div>
-                <Toggle checked={form.review_drafts} onChange={(v) => setForm({ ...form, review_drafts: v })} label="Review draft pull requests" />
+                <Toggle checked={form.review_drafts} disabled={!canEdit} onChange={(v) => setForm({ ...form, review_drafts: v })} label="Review draft pull requests" />
               </div>
-              <div className="flex justify-end">
-                <Button type="submit" variant="primary" loading={saving}>
-                  Save settings
-                </Button>
-              </div>
+              </fieldset>
+              {canEdit && (
+                <div className="flex justify-end">
+                  <Button type="submit" variant="primary" loading={saving}>
+                    Save settings
+                  </Button>
+                </div>
+              )}
             </form>
           )}
         </Card>
@@ -92,9 +108,11 @@ export default function Settings() {
           <CardHeader
             title="Connections"
             action={
-              <Button size="sm" variant="ghost" icon={<RefreshCw className="size-3.5" />} loading={checking} onClick={recheckGitHub}>
-                Recheck
-              </Button>
+              canEdit && (
+                <Button size="sm" variant="ghost" icon={<RefreshCw className="size-3.5" />} loading={checking} onClick={recheckGitHub}>
+                  Recheck
+                </Button>
+              )
             }
           />
           {!status ? (
@@ -114,17 +132,24 @@ export default function Settings() {
                     </span>
                   )}
                 </dd>
-                <dd className="mt-1 text-[13px] text-muted">Comments you approve are posted from this account.</dd>
+                <dd className="mt-1 text-[13px] text-muted">
+                  {me.auth_enabled
+                    ? "Polls GitHub, and posts for people who haven't connected their own GitHub account."
+                    : "Comments you approve are posted from this account."}
+                </dd>
               </div>
               <div>
                 <dt className="text-muted">Claude Code</dt>
-                <dd className="mt-1 font-mono text-xs break-all">{status.claude_bin}</dd>
+                <dd className="mt-1">{CLAUDE_AUTH[status.claude_auth] ?? status.claude_auth}</dd>
+                {status.claude_bin && <dd className="mt-1 font-mono text-xs break-all">{status.claude_bin}</dd>}
                 <dd className="mt-1 text-[13px] text-muted">Runs read-only: it can read the checked-out code but can't run commands, edit files or reach GitHub.</dd>
               </div>
-              <div>
-                <dt className="text-muted">Data folder</dt>
-                <dd className="mt-1 font-mono text-xs break-all">{status.data_dir}</dd>
-              </div>
+              {status.data_dir && (
+                <div>
+                  <dt className="text-muted">Data folder</dt>
+                  <dd className="mt-1 font-mono text-xs break-all">{status.data_dir}</dd>
+                </div>
+              )}
             </dl>
           )}
         </Card>
