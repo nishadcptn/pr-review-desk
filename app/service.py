@@ -180,22 +180,17 @@ class Service:
                 )
 
             # PRs that left the open list were merged or closed; fetch them once more to find out which.
-            open_numbers = [p["number"] for p in prs]
-            placeholders = ",".join("?" * len(open_numbers)) or "NULL"
+            open_numbers = {p["number"] for p in prs}
             just_closed = [
                 r["number"]
                 for r in conn.execute(
-                    f"SELECT number FROM pull_requests WHERE repo_id = ? AND state = 'open' "
-                    f"AND number NOT IN ({placeholders})",
-                    (repo["id"], *open_numbers),
+                    "SELECT number FROM pull_requests WHERE repo_id = ? AND state = 'open'",
+                    (repo["id"],),
                 )
+                if r["number"] not in open_numbers
             ]
-            if just_closed:
-                conn.execute(
-                    f"UPDATE pull_requests SET state = 'closed' WHERE repo_id = ? "
-                    f"AND number IN ({','.join('?' * len(just_closed))})",
-                    (repo["id"], *just_closed),
-                )
+            # Confirm missing PRs through activity sync before marking them closed.
+            # GitHub's paginated listing is not an atomic snapshot.
             needs_activity += just_closed
             conn.execute("UPDATE repos SET initial_scan_done = 1 WHERE id = ?", (repo["id"],))
 
