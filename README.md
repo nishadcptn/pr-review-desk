@@ -2,7 +2,7 @@
 
 A local service that watches your GitHub repositories and has [Claude Code](https://docs.anthropic.com/en/docs/claude-code) review every new pull request. **Nothing is posted automatically.** You read each finding in a dashboard, then **Accept & post**, **Edit** or **Decline** it. Accepted findings are posted as review comments under your own GitHub account.
 
-Run it on your own machine with the `gh` and `claude` logins you already have, or [on a server for your team](docs/server.md) with sign-in, projects and roles. You don't install anything in the repositories you watch: no workflow, no webhook.
+Run it directly on your own machine with the `gh` and `claude` logins you already have, in Docker, or [on a server for your team](docs/server.md) with sign-in, projects and roles. You don't install anything in the repositories you watch: no workflow, no webhook.
 
 > PR Reviewer is an independent project. It isn't affiliated with or endorsed by Anthropic or GitHub.
 
@@ -19,7 +19,19 @@ Run it on your own machine with the `gh` and `claude` logins you already have, o
 - **Light and dark.** Follows your system, or pick a theme at the top right.
 - **Low API cost.** It polls GitHub with your login and fetches activity in batches, only for PRs that changed.
 
-## Requirements
+## Ways to run it
+
+| | Sign-in | You need |
+| --- | --- | --- |
+| [**Directly on your machine**](#run-it-directly-on-your-machine) | Off | Python, uv, Node.js, `gh` and Claude Code |
+| [**With Docker on your machine**](#run-it-with-docker-on-your-machine) | Off or on | Docker, a GitHub token and a Claude login |
+| [**On a server for a team**](docs/server.md) | On | Docker, a domain with HTTPS, and a sign-in provider |
+
+All three use the same settings ([Configuration](#configuration)) and keep everything in one data folder.
+
+## Run it directly on your machine
+
+Requirements:
 
 - Linux. It is developed and used on Linux; macOS should work when run in a terminal but is untested. The background-service installer needs systemd.
 - Python 3.11+ and [uv](https://docs.astral.sh/uv/)
@@ -27,8 +39,6 @@ Run it on your own machine with the `gh` and `claude` logins you already have, o
 - `git`
 - [GitHub CLI](https://cli.github.com/), logged in (`gh auth login`). **Comments and approvals are posted as this account.** It needs read access to the repositories you watch, and write access to post comments.
 - [Claude Code](https://docs.anthropic.com/en/docs/claude-code), logged in (`claude`). Reviews use your Claude subscription or API key, so they count toward your usage limits or your bill.
-
-## Quick start
 
 ```sh
 git clone https://github.com/nishadcptn/pr-reviewer.git
@@ -40,7 +50,7 @@ uv run pr-reviewer
 
 Open http://127.0.0.1:8484 and add a repository on the **Repositories** page (`owner/repo` or a GitHub URL).
 
-### Run it as a background service (Linux)
+### As a background service (Linux)
 
 ```sh
 ./deploy/install.sh
@@ -50,9 +60,74 @@ This builds the dashboard and installs a systemd user service that starts when y
 
 ```sh
 systemctl --user status pr-reviewer
-systemctl --user restart pr-reviewer      # after pulling updates
+systemctl --user restart pr-reviewer
 journalctl --user -u pr-reviewer -f       # logs
 ```
+
+To update, rebuild the dashboard as well as pulling the code:
+
+```sh
+git pull
+uv sync
+(cd frontend && npm ci && npm run build)
+systemctl --user restart pr-reviewer
+```
+
+## Run it with Docker on your machine
+
+The image includes `gh`, `git` and Claude Code, so you only need [Docker](https://docs.docker.com/engine/install/) with Compose. The dashboard is published on `127.0.0.1:8484` only, so it isn't reachable from your network.
+
+1. Create the settings file:
+
+   ```sh
+   cp .env.example .env
+   ```
+
+2. In `.env`, set the address and the GitHub account the service uses:
+
+   ```sh
+   PRR_PUBLIC_URL=http://localhost:8484
+   GH_TOKEN=...        # the output of: gh auth token
+   PRR_CLAUDE_AUTH=login
+   ```
+
+3. Choose whether people sign in:
+
+   - **Without sign-in**, like running it directly:
+
+     ```sh
+     PRR_AUTH=off
+     # Inside the container the server listens on all addresses; this is safe because
+     # docker-compose.yml only publishes it on 127.0.0.1.
+     PRR_ALLOW_UNAUTHENTICATED_NETWORK=1
+     ```
+
+   - **With sign-in**, to try projects, roles and the audit log: set `PRR_AUTH=on`, `PRR_SECRET_KEY` (`openssl rand -hex 32`), `PRR_ADMIN_EMAILS` and at least one provider. Register the provider with `http://localhost:8484` addresses, for example the callback `http://localhost:8484/api/auth/callback/github`. [docs/server.md](docs/server.md#sign-in-providers) has the steps for each provider. Open the dashboard at `http://localhost:8484` (not `127.0.0.1`) so sign-in comes back to the same address.
+
+4. Give the container access to Claude, in one of these ways:
+
+   - **A token for your Claude subscription (easiest).** On your own machine, run `claude setup-token`, approve in the browser, and put the token it prints in `.env` as `CLAUDE_CODE_OAUTH_TOKEN=sk-ant-oat...`. It lasts about a year and doesn't affect your own `claude` login.
+   - **An API key**, billed per use: `PRR_CLAUDE_AUTH=api_key` and `ANTHROPIC_API_KEY=...` in `.env`.
+   - **Log the container in** after starting it: `docker compose exec -it pr-reviewer claude`, type `/login`, then `/exit`. The login is kept in the data folder.
+
+   Then start it:
+
+   ```sh
+   docker compose up -d --build
+   ```
+
+5. Open http://localhost:8484.
+
+To keep using the data folder of a direct install (`./data`), and its repositories, findings and history, add a `docker-compose.override.yml` (it's git-ignored), and stop the direct install first (`systemctl --user disable --now pr-reviewer`):
+
+```yaml
+services:
+  pr-reviewer:
+    volumes:
+      - ./data:/data
+```
+
+To update: `git pull && docker compose up -d --build`. Logs: `docker compose logs -f`.
 
 ## How it works
 
@@ -148,6 +223,7 @@ Everything stays on your machine, in `PRR_DATA_DIR`: the database of PRs, findin
 ## Development
 
 ```sh
+uv sync                            # includes the test tools
 uv run pr-reviewer                 # API and built dashboard on :8484
 cd frontend && npm run dev         # dashboard with hot reload on :5173, proxies /api to :8484
 uv run pytest                      # tests
