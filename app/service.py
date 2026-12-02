@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 from time import time
 from uuid import uuid4
 
-from . import config, db, github, review_impact, review_providers, review_rules, reviewer
+from . import config, db, github, jira, review_impact, review_providers, review_rules, reviewer
 
 log = logging.getLogger("pr_reviewer")
 
@@ -300,7 +300,7 @@ class Service:
 
     def review_pr(self, pr_id: int) -> bool:
         pr = db.row(
-            "SELECT p.*, r.full_name, j.model AS project_model, j.effort AS project_effort, "
+            "SELECT p.*, r.full_name, j.model AS project_model, j.effort AS project_effort, j.id AS review_project_id, "
             "r.review_rules AS repo_rules, j.review_rules AS project_rules "
             "FROM pull_requests p JOIN repos r ON r.id = p.repo_id JOIN projects j ON j.id = r.project_id "
             "WHERE p.id = ?",
@@ -376,6 +376,7 @@ class Service:
                 result = provider.review(review_providers.ReviewRequest(
                     worktree, prompt, model, effort if provider.capabilities.accepts_effort else "",
                 ))
+            jira_assessment = jira.assess(pr["review_project_id"], live, diff, provider, model)
 
             latest = github.get_pr(full_name, number)
             if latest.get("state") != "open":
@@ -400,8 +401,10 @@ class Service:
                 )
                 conn.execute(
                     "UPDATE reviews SET status = 'done', lease_until = NULL, summary = ?, finding_count = ?, impact = ?, "
+                    "jira_assessment = ?, "
                     "cost_usd = ?, duration_ms = ?, claude_auth = ?, finished_at = ? WHERE id = ?",
-                    (result.summary, stored, json.dumps(impact), result.cost_usd, result.duration_ms,
+                    (result.summary, stored, json.dumps(impact),
+                     json.dumps(jira_assessment) if jira_assessment else None, result.cost_usd, result.duration_ms,
                      result.auth_mode, now(), review_id),
                 )
                 conn.execute(

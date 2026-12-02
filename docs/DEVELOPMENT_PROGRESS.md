@@ -85,3 +85,8 @@
 
 - Task 13 merged through PR #33 at 93b243dd7e06d127cdc3b197dfd74ef84a0bcf5c. Thirteen of 23 items merged.
 - Task 14 stores changed-area counts and potential impact cues with evidence on each completed review. 134 backend tests, Ruff, production build and five Chromium tests passed locally.
+
+## Task 15 continuation
+
+- Task 14 merged through PR #34 at 62ed2482526bf94d49cad132ee09621e72ff5b22. Fourteen of 23 items merged.
+- Task 15 adds scoped Jira criteria and an opt-in AI assessment. Local validation passed 136 backend tests, Ruff, production build and five Chromium tests. Live Jira credentials were not used.

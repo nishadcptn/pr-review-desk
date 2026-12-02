@@ -3,7 +3,7 @@ import { Link, useParams } from "react-router-dom";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { ArrowLeft, Check, CircleAlert, CircleCheck, ExternalLink, FileCode, GitBranch, Inbox, MessageSquare, Pencil, RefreshCw, Sparkles, Undo2, X } from "lucide-react";
-import { api, useApi, type Activity, type Finding, type FindingStatus, type Permission, type PullRequest, type Review, type ReviewImpact, type Severity } from "../api";
+import { api, useApi, type Activity, type Finding, type FindingStatus, type JiraAssessment, type Permission, type PullRequest, type Review, type ReviewImpact, type Severity } from "../api";
 import { AuthorChip, Badge, Button, Card, EmptyState, ErrorBanner, LoadingBlock, Modal, ReviewStatusBadge, SeverityBadge, cx, useToast } from "../components/ui";
 import { formatCost, formatDuration, shortSha, timeAgo } from "../format";
 import { NewReviewBadge, PrIcon, pullsLink } from "./PullRequests";
@@ -256,6 +256,7 @@ function ReviewSummary({ pr, latest }: { pr: PullRequest; latest: Review | undef
             <p className="prose-comment mt-1.5 text-sm leading-relaxed"><InlineCode text={latest.summary || "No summary."} /></p>
           )}
           {latest.status === "done" && latest.impact && <ImpactSummary impact={latest.impact} />}
+          {latest.status === "done" && latest.jira_assessment && <JiraCriteria data={latest.jira_assessment} />}
           {pr.reviewed_sha && pr.head_sha !== pr.reviewed_sha && pr.state === "open" && (
             <p className="mt-2 text-[13px] text-medium">New commits were pushed after this review. A new review starts automatically.</p>
           )}
@@ -266,6 +267,29 @@ function ReviewSummary({ pr, latest }: { pr: PullRequest; latest: Review | undef
 }
 
 const APPROVE_PRESETS = ["Looks good to me!", "LGTM 🚀", "Looks good, thanks for the changes!"];
+
+function JiraCriteria({ data }: { data: JiraAssessment }) {
+  return (
+    <details className="mt-3 rounded-lg border border-border bg-subtle p-3 text-sm">
+      <summary className="cursor-pointer font-medium">Jira acceptance criteria</summary>
+      <ul className="mt-3 space-y-3">
+        {data.issues.map((issue) => (
+          <li key={issue.key}>
+            <p className="font-medium">{issue.key}</p>
+            <p className="whitespace-pre-wrap break-words text-muted">
+              {issue.status === "available" ? issue.criteria :
+                issue.status === "missing" ? "No acceptance criteria found." : "Jira issue unavailable."}
+            </p>
+          </li>
+        ))}
+      </ul>
+      <div className="mt-3">
+        <p className="font-medium">AI assessment</p>
+        <p className="whitespace-pre-wrap break-words text-muted">{data.assessment || "No assessment available."}</p>
+      </div>
+    </details>
+  );
+}
 
 function ImpactSummary({ impact }: { impact: ReviewImpact }) {
   if (!impact.file_count) return null;

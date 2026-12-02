@@ -197,9 +197,15 @@ export interface ReviewImpact {
   signals: { label: string; paths: string[] }[];
 }
 
+export interface JiraAssessment {
+  issues: { key: string; criteria: string; status: "available" | "missing" | "unavailable" }[];
+  assessment: string | null;
+}
+
 export interface Review {
   id: number;
   impact?: ReviewImpact | null;
+  jira_assessment?: JiraAssessment | null;
   pr_id: number;
   head_sha: string | null;
   status: "running" | "done" | "failed";

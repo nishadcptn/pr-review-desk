@@ -181,6 +181,7 @@ def _claude_response(
     excluded_keys = {
         "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "PRR_ANTHROPIC_API_KEY",
         "OPENAI_API_KEY", "PRR_OPENAI_API_KEY", "GEMINI_API_KEY", "PRR_GEMINI_API_KEY",
+        "PRR_JIRA_API_TOKEN", "PRR_JIRA_EMAIL",
     }
     env = {k: v for k, v in os.environ.items() if k not in excluded_keys}
     if use_api_key:
