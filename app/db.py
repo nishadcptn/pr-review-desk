@@ -98,6 +98,17 @@ CREATE TABLE IF NOT EXISTS finding_posts (
     posted_as       TEXT
 );
 
+CREATE TABLE IF NOT EXISTS finding_feedback (
+    id          INTEGER PRIMARY KEY,
+    finding_id  INTEGER NOT NULL REFERENCES findings(id) ON DELETE CASCADE,
+    project_id  INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    decision    TEXT NOT NULL CHECK (decision IN ('accepted', 'rejected', 'dismissed', 'restored')),
+    reason      TEXT,
+    created_at  TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_feedback_project ON finding_feedback(project_id, id);
+CREATE INDEX IF NOT EXISTS idx_feedback_finding ON finding_feedback(finding_id, project_id, id);
+
 CREATE INDEX IF NOT EXISTS idx_findings_pr ON findings(pr_id, status);
 CREATE INDEX IF NOT EXISTS idx_reviews_pr ON reviews(pr_id);
 
@@ -239,6 +250,7 @@ ADDED_COLUMNS = {
         "review_rules": "TEXT",
         "project_id": "INTEGER REFERENCES projects(id)",
     },
+    "finding_posts": {"project_id": "INTEGER REFERENCES projects(id) ON DELETE SET NULL"},
     "findings": {
         "lifecycle": "TEXT",
         "previous_finding_id": "INTEGER REFERENCES findings(id) ON DELETE SET NULL",

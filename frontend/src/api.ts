@@ -179,6 +179,7 @@ export interface Finding {
   status: FindingStatus;
   lifecycle?: "new" | "persistent" | "resolved" | null;
   previous_finding_id?: number | null;
+  feedback_decision?: "accepted" | "rejected" | "dismissed" | "restored" | null;
   posted_body: string | null;
   comment_url: string | null;
   error: string | null;
