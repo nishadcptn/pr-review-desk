@@ -261,12 +261,12 @@ def _remove_worktree(repo: Path, wt: Path) -> None:
         pass
 
 
-def local_diff(full_name: str, number: int) -> str:
-    """Fallback when GitHub refuses to render a diff (e.g. too large). Needs pr_worktree's fetch."""
+def local_diff(worktree: Path, base_sha: str, head_sha: str) -> str:
+    """Compute the pull request diff from immutable commit IDs."""
     return git(
-        "diff", "--no-color", "--no-ext-diff",
-        f"refs/prr/base-{number}...refs/prr/pr-{number}",
-        cwd=clone_path(full_name),
+        "diff", "--no-color", "--no-ext-diff", "--no-textconv",
+        f"{base_sha}...{head_sha}", "--",
+        cwd=worktree,
     )
 
 

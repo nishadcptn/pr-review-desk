@@ -170,6 +170,7 @@ class Service:
                     if (new_commits or became_ready) and fields["head_sha"] != existing["reviewed_sha"]:
                         status = "queued"
                         to_review.append(existing["id"])
+                self._expire_findings(conn, existing["id"], fields["head_sha"])
                 if existing["activity_synced_at"] != fields["updated_at"]:
                     needs_activity.append(p["number"])
                 conn.execute(
@@ -250,13 +251,14 @@ class Service:
             self._queued.discard(pr_id)
             self.current_pr_id = pr_id
             try:
-                await asyncio.to_thread(self.review_pr, pr_id)
+                if await asyncio.to_thread(self.review_pr, pr_id):
+                    self._put(pr_id)
             except Exception:
                 log.exception("Review of PR id %s crashed", pr_id)
             finally:
                 self.current_pr_id = None
 
-    def review_pr(self, pr_id: int) -> None:
+    def review_pr(self, pr_id: int) -> bool:
         pr = db.row(
             "SELECT p.*, r.full_name, j.model AS project_model, j.effort AS project_effort "
             "FROM pull_requests p JOIN repos r ON r.id = p.repo_id JOIN projects j ON j.id = r.project_id "
@@ -264,15 +266,23 @@ class Service:
             (pr_id,),
         )
         if not pr or pr["review_status"] != "queued":
-            return
+            return False
 
         full_name, number = pr["full_name"], pr["number"]
         log.info("Reviewing %s#%s", full_name, number)
-        db.execute("UPDATE pull_requests SET review_status = 'reviewing' WHERE id = ?", (pr_id,))
-        review_id = db.execute(
-            "INSERT INTO reviews (pr_id, head_sha, status, started_at) VALUES (?, ?, 'running', ?)",
-            (pr_id, pr["head_sha"], now()),
-        )
+        with db.tx() as conn:
+            claimed = conn.execute(
+                "UPDATE pull_requests SET review_status = 'reviewing' "
+                "WHERE id = ? AND review_status = 'queued' AND head_sha IS ?",
+                (pr_id, pr["head_sha"]),
+            ).rowcount
+            if not claimed:
+                current = conn.execute("SELECT review_status FROM pull_requests WHERE id = ?", (pr_id,)).fetchone()
+                return bool(current and current["review_status"] == "queued")
+            review_id = conn.execute(
+                "INSERT INTO reviews (pr_id, head_sha, status, started_at) VALUES (?, ?, 'running', ?)",
+                (pr_id, pr["head_sha"], now()),
+            ).lastrowid
         settings = db.get_settings()
         model = pr["project_model"] if pr["project_model"] is not None else settings["model"]
         effort = pr["project_effort"] if pr["project_effort"] is not None else settings["effort"]
@@ -285,72 +295,123 @@ class Service:
             if live.get("state") != "open":
                 raise reviewer.ReviewError("GitHub did not confirm that the PR is open")
 
-            with github.pr_worktree(full_name, number, live["base"]["ref"]) as (worktree, head_sha):
-                try:
-                    diff = github.get_pr_diff(full_name, number)
-                except github.GitHubError:
-                    diff = github.local_diff(full_name, number)
+            head_sha = live["head"]["sha"]
+            base_sha = live["base"]["sha"]
+            if not all(re.fullmatch(r"[0-9a-f]{40}", sha) for sha in (head_sha, base_sha)):
+                raise reviewer.ReviewError("GitHub returned invalid commit IDs")
+            if head_sha != pr["head_sha"]:
+                return self._requeue_snapshot(pr_id, review_id, pr["head_sha"], head_sha)
+
+            with github.pr_worktree(full_name, number, live["base"]["ref"]) as (worktree, fetched_sha):
+                if fetched_sha != head_sha:
+                    latest = github.get_pr(full_name, number)
+                    if latest.get("state") == "open":
+                        return self._requeue_snapshot(pr_id, review_id, head_sha, latest["head"]["sha"])
+                    raise reviewer.ReviewError("The PR is no longer open")
+                diff = github.local_diff(worktree, base_sha, head_sha)
                 lines = github.commentable_lines(diff)
                 prompt = reviewer.build_prompt(full_name, live, diff, github.changed_files(diff))
                 result = reviewer.run_review(worktree, prompt, model=model, effort=effort)
 
-            stored = self._store_findings(pr_id, review_id, head_sha, result["findings"], lines)
-            db.execute(
-                "UPDATE reviews SET status = 'done', head_sha = ?, summary = ?, finding_count = ?, "
-                "cost_usd = ?, duration_ms = ?, claude_auth = ?, finished_at = ? WHERE id = ?",
-                (
-                    head_sha, result["summary"], stored, result["cost_usd"], result["duration_ms"],
-                    result["claude_auth"], now(), review_id,
-                ),
-            )
-            db.execute(
-                "UPDATE pull_requests SET review_status = 'done', reviewed_sha = ?, head_sha = ? WHERE id = ?",
-                (head_sha, head_sha, pr_id),
-            )
+            latest = github.get_pr(full_name, number)
+            if latest.get("state") != "open":
+                raise reviewer.ReviewError("GitHub no longer confirms that the PR is open")
+            if (latest["head"]["sha"], latest["base"]["sha"]) != (head_sha, base_sha):
+                return self._requeue_snapshot(pr_id, review_id, head_sha, latest["head"]["sha"])
+
+            with db.tx() as conn:
+                conn.execute("BEGIN IMMEDIATE")
+                current = conn.execute("SELECT head_sha, state FROM pull_requests WHERE id = ?", (pr_id,)).fetchone()
+                if not current or current["state"] != "open":
+                    raise reviewer.ReviewError("The PR is no longer open locally")
+                if current["head_sha"] != head_sha:
+                    self._expire_findings(conn, pr_id, current["head_sha"])
+                    self._mark_snapshot_superseded(conn, pr_id, review_id)
+                    return True
+                stored = self._write_findings(conn, pr_id, review_id, head_sha, result["findings"], lines)
+                conn.execute(
+                    "UPDATE reviews SET status = 'done', summary = ?, finding_count = ?, "
+                    "cost_usd = ?, duration_ms = ?, claude_auth = ?, finished_at = ? WHERE id = ?",
+                    (result["summary"], stored, result["cost_usd"], result["duration_ms"],
+                     result["claude_auth"], now(), review_id),
+                )
+                conn.execute(
+                    "UPDATE pull_requests SET review_status = 'done', reviewed_sha = ? WHERE id = ?",
+                    (head_sha, pr_id),
+                )
             log.info("Reviewed %s#%s: %d new findings", full_name, number, stored)
         except Exception as e:
             log.warning("Review of %s#%s failed: %s", full_name, number, e)
-            db.execute(
-                "UPDATE reviews SET status = 'failed', error = ?, finished_at = ? WHERE id = ?",
-                (str(e), now(), review_id),
-            )
+            db.execute("UPDATE reviews SET status = 'failed', error = ?, finished_at = ? WHERE id = ?",
+                       (str(e), now(), review_id))
             db.execute("UPDATE pull_requests SET review_status = 'failed' WHERE id = ?", (pr_id,))
+        return False
+
+    def _requeue_snapshot(self, pr_id: int, review_id: int, head_sha: str, latest_sha: str) -> bool:
+        if not re.fullmatch(r"[0-9a-f]{40}", latest_sha):
+            raise reviewer.ReviewError("GitHub returned an invalid head commit")
+        with db.tx() as conn:
+            conn.execute("UPDATE pull_requests SET head_sha = ? WHERE id = ? AND head_sha IS ?",
+                         (latest_sha, pr_id, head_sha))
+            current = conn.execute("SELECT head_sha FROM pull_requests WHERE id = ?", (pr_id,)).fetchone()
+            if current:
+                self._expire_findings(conn, pr_id, current["head_sha"])
+            self._mark_snapshot_superseded(conn, pr_id, review_id)
+        return True
+
+    @staticmethod
+    def _expire_findings(conn, pr_id: int, head_sha: str) -> None:
+        conn.execute(
+            "UPDATE findings SET status = 'outdated' WHERE pr_id = ? AND status = 'pending' AND head_sha IS NOT ? "
+            "AND id NOT IN (SELECT finding_id FROM finding_posts)", (pr_id, head_sha),
+        )
+
+    @staticmethod
+    def _mark_snapshot_superseded(conn, pr_id: int, review_id: int) -> None:
+        conn.execute("UPDATE reviews SET status = 'failed', error = ?, finished_at = ? WHERE id = ?",
+                     ("The pull request snapshot changed during review", now(), review_id))
+        conn.execute("UPDATE pull_requests SET review_status = 'queued' WHERE id = ?", (pr_id,))
 
     def _store_findings(
         self, pr_id: int, review_id: int, head_sha: str, findings: list[dict], lines: dict[str, set[int]]
     ) -> int:
         """Replace still-pending findings with this review's, skipping ones you already decided on."""
         with db.tx() as conn:
-            conn.execute(
-                "UPDATE findings SET status = 'outdated' WHERE pr_id = ? AND status = 'pending' "
-                "AND id NOT IN (SELECT finding_id FROM finding_posts)",
+            return self._write_findings(conn, pr_id, review_id, head_sha, findings, lines)
+
+    @staticmethod
+    def _write_findings(conn, pr_id: int, review_id: int, head_sha: str,
+                        findings: list[dict], lines: dict[str, set[int]]) -> int:
+        conn.execute(
+            "UPDATE findings SET status = 'outdated' WHERE pr_id = ? AND status = 'pending' "
+            "AND id NOT IN (SELECT finding_id FROM finding_posts)",
+            (pr_id,),
+        )
+        decided = {
+            r["fingerprint"]
+            for r in conn.execute(
+                "SELECT fingerprint FROM findings WHERE pr_id = ? AND "
+                "(status IN ('posted', 'declined') OR id IN (SELECT finding_id FROM finding_posts))",
                 (pr_id,),
             )
-            decided = {
-                r["fingerprint"]
-                for r in conn.execute(
-                    "SELECT fingerprint FROM findings WHERE pr_id = ? AND "
-                    "(status IN ('posted', 'declined') OR id IN (SELECT finding_id FROM finding_posts))",
-                    (pr_id,),
-                )
-            }
-            stored = 0
-            for f in findings:
-                fp = fingerprint(f["path"], f["title"])
-                if fp in decided:
-                    continue
-                in_diff = bool(f["path"] and f["line"] and f["line"] in lines.get(f["path"], ()))
-                conn.execute(
-                    "INSERT INTO findings (pr_id, review_id, head_sha, severity, category, path, line, title, "
-                    "body, suggestion, in_diff, fingerprint, created_at) "
-                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                    (
-                        pr_id, review_id, head_sha, f["severity"], f["category"], f["path"], f["line"],
-                        f["title"], f["body"], f["suggestion"], int(in_diff), fp, now(),
-                    ),
-                )
-                stored += 1
-            return stored
+        }
+        stored = 0
+        for f in findings:
+            fp = fingerprint(f["path"], f["title"])
+            if fp in decided:
+                continue
+            in_diff = bool(f["path"] and f["line"] and f["line"] in lines.get(f["path"], ()))
+            conn.execute(
+                "INSERT INTO findings (pr_id, review_id, head_sha, severity, category, path, line, title, "
+                "body, suggestion, in_diff, fingerprint, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    pr_id, review_id, head_sha, f["severity"], f["category"], f["path"], f["line"],
+                    f["title"], f["body"], f["suggestion"], int(in_diff), fp, now(),
+                ),
+            )
+            stored += 1
+        return stored
 
 
 # ---------------------------------------------------------------- GitHub activity
@@ -420,7 +481,7 @@ def _review_verdicts(reviews: list[dict]) -> tuple[list[str], list[str]]:
 # ---------------------------------------------------------------- human decisions
 
 FINDING_WITH_PR = """
-    SELECT f.*, p.number, p.repo_id, r.full_name
+    SELECT f.*, p.number, p.repo_id, p.head_sha AS current_head_sha, r.full_name
     FROM findings f
     JOIN pull_requests p ON p.id = f.pr_id
     JOIN repos r ON r.id = p.repo_id
@@ -473,6 +534,8 @@ def accept_finding(finding_id: int, body: str | None, poster: Poster | None = No
 
         post = conn.execute("SELECT * FROM finding_posts WHERE finding_id = ?", (finding_id,)).fetchone()
         if post is None:
+            if f["head_sha"] != f["current_head_sha"]:
+                raise DecisionError("This finding belongs to an earlier pull request commit")
             text = (body or "").strip() or compose_comment(dict(f))
             marker = f"<!-- pr-review-desk:{uuid4().hex} -->"
             conn.execute(

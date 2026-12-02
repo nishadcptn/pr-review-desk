@@ -20,3 +20,10 @@
 - Task 02 adds a durable SQLite claim for finding acceptance and transactional compare-and-set behavior for decline and restore. Explicit client rejection permits retry. Ambiguous outcomes can be reconciled from the original GitHub comment without reissuing the write.
 - 102 backend tests and Ruff passed, including restart recovery, audit idempotency and a dedicated SQLite migration test. CI to validate the merge candidate; confirm GitHub status before integration.
 - Continuation: after the Task 02 feature PR merges, use its merge commit as the base for Task 03. Verify review snapshots against the actual fetched head and both diff retrieval paths.
+
+## 2026-12-03 00:24 IST
+
+- The maintainer made GitHub Actions advisory for the 23 feature PRs into release/roadmap-v1. Continue local validation, observe branch protection, and apply the full CI gate to PR #21.
+- Task 02 merged via PR #22 at f42f10c1c8944395a40f7ba4fe36b4da4fd4036e after 102 local backend tests passed. GitHub Actions had no run on the feature head. Local frontend, migration, and package checks passed. The cloud Docker storage ran out of disk space.
+- Task 03 binds the model and diff to the same fetched Git SHA and handles remote or locally observed snapshot changes before publishing results.
+- Task 03 local validation: 107 backend tests, Ruff, the backend import check, and the frontend type-check and build passed. GitHub Actions is advisory for this feature PR.
