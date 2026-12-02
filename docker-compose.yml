@@ -3,8 +3,9 @@
 # See docs/server.md.
 services:
   pr-reviewer:
+    # The published image; `docker compose up --build` builds it from this folder instead.
+    image: ghcr.io/nishadcptn/pr-reviewer:latest
     build: .
-    image: pr-reviewer
     restart: unless-stopped
     env_file: .env
     ports:

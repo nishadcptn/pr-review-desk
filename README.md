@@ -109,7 +109,7 @@ systemctl --user restart pr-reviewer
 
 ## Run it with Docker on your machine
 
-The image includes `gh`, `git` and Claude Code, so you only need [Docker](https://docs.docker.com/engine/install/) with Compose. The dashboard is published on `127.0.0.1:8484` only, so it isn't reachable from your network.
+The image includes `gh` and `git`, and installs Claude Code on first start, so you only need [Docker](https://docs.docker.com/engine/install/) with Compose. The dashboard is published on `127.0.0.1:8484` only, so it isn't reachable from your network.
 
 1. Create the settings file:
 
@@ -144,11 +144,13 @@ The image includes `gh`, `git` and Claude Code, so you only need [Docker](https:
    - **An API key**, billed per use: `PRR_CLAUDE_AUTH=api_key` and `ANTHROPIC_API_KEY=...` in `.env`.
    - **Log the container in** after starting it: `docker compose exec -it pr-reviewer claude`, type `/login`, then `/exit`. The login is kept in the data folder.
 
-   Then start it:
+   Then start it. This downloads the published image (`ghcr.io/nishadcptn/pr-reviewer`); add `--build` to build it from this folder instead:
 
    ```sh
-   docker compose up -d --build
+   docker compose up -d
    ```
+
+   The first start takes about a minute longer: the container installs Claude Code from npm into its data folder. Claude Code isn't open source, so the image doesn't include it.
 
 5. Open http://localhost:8484.
 
@@ -161,7 +163,7 @@ services:
       - ./data:/data
 ```
 
-To update: `git pull && docker compose up -d --build`. Logs: `docker compose logs -f`.
+To update: `git pull && docker compose pull && docker compose up -d`. Logs: `docker compose logs -f`.
 
 ## How it works
 

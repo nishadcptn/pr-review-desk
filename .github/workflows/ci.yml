@@ -63,5 +63,11 @@ jobs:
       - uses: actions/checkout@v7
       - name: Build the server image
         run: docker build -t pr-reviewer:ci .
-      - name: Check the tools are in it
-        run: docker run --rm --entrypoint sh pr-reviewer:ci -c 'gh --version && git --version && claude --version && python -c "import app.main"'
+      - name: Check the tools are in it, and Claude Code isn't
+        run: docker run --rm --entrypoint sh pr-reviewer:ci -c '! command -v claude && gh --version && git --version && npm --version && uv --version && python -c "import app.main"'
+      - name: Claude Code installs on first start
+        run: docker run --rm pr-reviewer:ci claude --version
+      - name: No critical vulnerabilities that have a fix
+        run: |
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:0.77.0 image \
+            --exit-code 1 --severity CRITICAL --ignore-unfixed --no-progress pr-reviewer:ci
