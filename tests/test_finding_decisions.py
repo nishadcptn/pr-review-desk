@@ -135,3 +135,14 @@ def test_comment_lookup_checks_all_pages_and_original_author(monkeypatch):
         "api", "--paginate", "--slurp", "repos/acme/app/pulls/1/comments?per_page=100",
         token="personal-token",
     )
+
+
+def test_stale_finding_cannot_create_a_new_comment(monkeypatch, pending_finding):
+    post = Mock()
+    monkeypatch.setattr(github, "post_inline_comment", post)
+    db.execute("UPDATE pull_requests SET head_sha = 'other' WHERE id = ?", (pending_finding["pr_id"],))
+
+    with pytest.raises(DecisionError, match="earlier pull request commit"):
+        accept_finding(pending_finding["finding_id"], None)
+
+    post.assert_not_called()

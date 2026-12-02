@@ -80,12 +80,14 @@ def test_review_resolves_project_overrides_and_records_auth_mode(
     db.update_settings({"model": "global-model", "effort": "high"})
     pr_id = make_pr(make_project("Team", model=project_model, effort=project_effort))["pr_id"]
     db.execute("UPDATE pull_requests SET review_status = 'queued' WHERE id = ?", (pr_id,))
+    head_sha = "a" * 40
+    db.execute("UPDATE pull_requests SET head_sha = ? WHERE id = ?", (head_sha, pr_id))
     monkeypatch.setattr(github, "get_pr", Mock(return_value={
         "state": "open", "number": 1, "title": "Fix things",
-        "head": {"ref": "change"}, "base": {"ref": "main"},
+        "head": {"ref": "change", "sha": head_sha}, "base": {"ref": "main", "sha": "b" * 40},
     }))
-    monkeypatch.setattr(github, "pr_worktree", Mock(return_value=nullcontext((tmp_path, "abc123"))))
-    monkeypatch.setattr(github, "get_pr_diff", Mock(return_value=""))
+    monkeypatch.setattr(github, "pr_worktree", Mock(return_value=nullcontext((tmp_path, head_sha))))
+    monkeypatch.setattr(github, "local_diff", Mock(return_value=""))
     run = Mock(return_value={
         "summary": "Looks good", "findings": [], "cost_usd": 0.01, "duration_ms": 42, "claude_auth": "api_key",
     })
@@ -176,3 +178,42 @@ def test_review_keeps_pr_open_when_github_state_is_unknown(monkeypatch, remote_s
 
     row = db.row("SELECT state, review_status FROM pull_requests WHERE id = ?", (pr["pr_id"],))
     assert row == {"state": "open", "review_status": "failed"}
+
+
+@pytest.mark.parametrize("change", ["before_checkout", "during_review", "local_poll", "base"])
+def test_review_requeues_superseded_snapshot(monkeypatch, tmp_path, change):
+    head, new_head, base = "a" * 40, "b" * 40, "c" * 40
+    pr_id = make_pr(make_project("Team"))["pr_id"]
+    db.execute("UPDATE pull_requests SET head_sha = ?, review_status = 'queued' WHERE id = ?", (head, pr_id))
+    initial = {"state": "open", "head": {"sha": head}, "base": {"ref": "main", "sha": base}}
+    latest = {"state": "open", "head": {"sha": new_head}, "base": initial["base"]}
+    if change == "base":
+        latest = {**initial, "base": {"ref": "main", "sha": "d" * 40}}
+    if change == "local_poll":
+        latest = initial
+
+    monkeypatch.setattr(github, "get_pr", Mock(side_effect=[initial, latest]))
+    fetched_head = new_head if change == "before_checkout" else head
+    monkeypatch.setattr(github, "pr_worktree", Mock(return_value=nullcontext((tmp_path, fetched_head))))
+    diff = Mock(return_value="")
+    monkeypatch.setattr(github, "local_diff", diff)
+    monkeypatch.setattr(reviewer, "build_prompt", Mock())
+
+    def review(*args, **kwargs):
+        if change == "local_poll":
+            db.execute("UPDATE pull_requests SET head_sha = ? WHERE id = ?", (new_head, pr_id))
+        return {"findings": []}
+
+    run = Mock(side_effect=review)
+    monkeypatch.setattr(reviewer, "run_review", run)
+
+    assert Service().review_pr(pr_id) is True
+    assert db.row("SELECT status, head_sha FROM reviews ORDER BY id DESC LIMIT 1") == {
+        "status": "failed", "head_sha": head,
+    }
+    pr = db.row("SELECT review_status, head_sha FROM pull_requests WHERE id = ?", (pr_id,))
+    assert pr == {"review_status": "queued", "head_sha": head if change == "base" else new_head}
+    if change == "before_checkout":
+        run.assert_not_called()
+    else:
+        diff.assert_called_once_with(tmp_path, base, head)
