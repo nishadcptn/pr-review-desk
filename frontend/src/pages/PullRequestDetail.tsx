@@ -9,6 +9,7 @@ import { formatCost, formatDuration, shortSha, timeAgo } from "../format";
 import { NewReviewBadge, PrIcon, pullsLink } from "./PullRequests";
 import { ActivityItem, PrStateChips } from "../components/activity";
 import { useSession } from "../session";
+import { PullRequestDiff } from "../components/PullRequestDiff";
 
 interface Detail {
   pr: PullRequest;
@@ -154,6 +155,7 @@ export default function PullRequestDetail() {
       <ApproveDialog open={approving} onClose={() => setApproving(false)} pr={pr} project={data.project} pending={counts.pending} onDone={reload} />
       <GitHubStatus pr={pr} pending={counts.pending} />
       <ReviewSummary pr={pr} latest={latest} />
+      <PullRequestDiff key={pr.id} pr={pr} findings={data.findings} />
 
       <div className="mt-8 mb-3 flex flex-wrap items-center justify-between gap-3">
         <div className="flex gap-1 border-b border-border">

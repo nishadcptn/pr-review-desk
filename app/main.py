@@ -8,7 +8,7 @@ import sqlite3
 from contextlib import asynccontextmanager
 from typing import Literal
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -538,6 +538,42 @@ async def get_pr(request: Request, pr_id: int):
         },
         "permissions": access.permissions(user, project),
     }
+
+
+@app.get("/api/prs/{pr_id}/files")
+def get_pr_files(request: Request, pr_id: int, page: int = Query(default=1, ge=1, le=150)):
+    require(current(request), project_of("pr", pr_id), "view")
+    pr = db.row(
+        "SELECT p.number, p.head_sha, r.full_name FROM pull_requests p "
+        "JOIN repos r ON r.id = p.repo_id WHERE p.id = ?",
+        (pr_id,),
+    )
+    if not pr:
+        raise HTTPException(404, "Pull request not found")
+
+    repo, number = pr["full_name"], pr["number"]
+    try:
+        before = github.get_pr(repo, number)
+        if before["head"]["sha"] != pr["head_sha"]:
+            raise HTTPException(409, "This pull request changed. Refresh after the next GitHub sync.")
+        files = github.gh_api(f"repos/{repo}/pulls/{number}/files?per_page=20&page={page}")
+        after = github.get_pr(repo, number)
+        if (before["head"]["sha"], before["base"]["sha"]) != (after["head"]["sha"], after["base"]["sha"]):
+            raise HTTPException(409, "This pull request changed. Reload the diff.")
+        return {
+            "head_sha": pr["head_sha"],
+            "has_next": page < 150 and before["changed_files"] > page * 20,
+            "files": [
+                {
+                    "path": f["filename"], "status": f["status"],
+                    "patch": (f.get("patch") or "")[:24000] or None,
+                    "truncated": len(f.get("patch") or "") > 24000,
+                }
+                for f in files
+            ],
+        }
+    except (github.GitHubError, KeyError, TypeError, ValueError):
+        raise HTTPException(502, "GitHub could not load the changed files") from None
 
 
 @app.post("/api/prs/{pr_id}/seen")
