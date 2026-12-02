@@ -1,5 +1,5 @@
 #!/bin/sh
-# Installs Claude Code on first start, then runs the command (the PR Reviewer server by default).
+# Installs Claude Code on first start, then runs the command (the PR Review Desk server by default).
 #
 # Claude Code isn't open source, so the image doesn't include it: it's installed from npm into the
 # data volume the first time the container starts, and reused after that. Choose a version with

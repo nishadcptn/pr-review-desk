@@ -1,6 +1,6 @@
 # Security
 
-PR Reviewer runs on your machine with your GitHub login and your Claude Code login, so security problems matter. Thanks for helping keep it safe.
+PR Review Desk runs on your machine with your GitHub login and your Claude Code login, so security problems matter. Thanks for helping keep it safe.
 
 ## Reporting a vulnerability
 

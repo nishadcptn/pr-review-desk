@@ -450,7 +450,7 @@ class Poster:
 def _credit(text: str, poster: Poster) -> str:
     if poster.token or not poster.on_behalf_of:
         return text
-    return f"{text}\n\n<sub>Posted by {poster.on_behalf_of} with PR Reviewer</sub>"
+    return f"{text}\n\n<sub>Posted by {poster.on_behalf_of} with PR Review Desk</sub>"
 
 
 def accept_finding(finding_id: int, body: str | None, poster: Poster | None = None) -> dict:

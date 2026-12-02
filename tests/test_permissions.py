@@ -147,7 +147,7 @@ def test_without_github_connected_posts_from_service_account_with_credit(client,
     sign_in(client, user)
     client.post(f"/api/findings/{data['finding_id']}/accept", json={}, headers=HEADERS)
     assert fake_github[0]["token"] is None
-    assert "Posted by rahul with PR Reviewer" in fake_github[0]["body"]
+    assert "Posted by rahul with PR Review Desk" in fake_github[0]["body"]
     finding = db.row("SELECT decided_by FROM findings WHERE id = ?", (data["finding_id"],))
     assert finding["decided_by"] == "rahul"
 

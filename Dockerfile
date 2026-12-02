@@ -1,4 +1,4 @@
-# PR Reviewer as a server: the dashboard, gh and git, ready to run. See docs/server.md.
+# PR Review Desk as a server: the dashboard, gh and git, ready to run. See docs/server.md.
 # Run it behind HTTPS with login on (PRR_AUTH=on).
 #
 # Claude Code is not included: it isn't open source, so it isn't redistributed here. The

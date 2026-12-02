@@ -1,4 +1,4 @@
-// Running PR Reviewer in the background: a systemd user service on Linux, a launchd agent on
+// Running PR Review Desk in the background: a systemd user service on Linux, a launchd agent on
 // macOS, and a detached process with a PID file anywhere else. `start` registers it to start at
 // login (except the plain-process fallback), `stop` stops it and keeps it stopped.
 
@@ -59,7 +59,7 @@ function writeState(state) {
 
 // ---------------------------------------------------------------- what the service runs
 
-// Settings that follow the service: PATH (to find gh, claude, uv), PR Reviewer's own settings
+// Settings that follow the service: PATH (to find gh, claude, uv), PR Review Desk's own settings
 // and credentials. Kept in a file only you can read.
 function serviceEnv() {
   const keep = (k) =>
@@ -115,7 +115,7 @@ const systemd = {
     const q = (s) => `"${s.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
     const unit = `# Created by \`${NAME} start\`. Remove with \`${NAME} uninstall\`.
 [Unit]
-Description=PR Reviewer (${NAME})
+Description=PR Review Desk (${NAME})
 After=network-online.target
 
 [Service]

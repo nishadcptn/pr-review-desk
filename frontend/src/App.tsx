@@ -41,11 +41,11 @@ export default function App() {
     <div className="flex min-h-screen flex-col">
       <header className="sticky top-0 z-40 border-b border-border bg-panel/85 backdrop-blur-md">
         <div className="mx-auto flex h-14 w-full max-w-6xl items-center gap-3 px-4 sm:px-6">
-          <Link to="/" className="flex shrink-0 items-center gap-2" aria-label="PR Reviewer home">
+          <Link to="/" className="flex shrink-0 items-center gap-2" aria-label="PR Review Desk home">
             <span className="flex size-7 items-center justify-center rounded-md bg-fg text-inverse">
               <GitPullRequest className="size-4" />
             </span>
-            <span className="hidden text-sm font-semibold tracking-tight sm:inline">PR Reviewer</span>
+            <span className="hidden text-sm font-semibold tracking-tight sm:inline">PR Review Desk</span>
           </Link>
           <ProjectSwitcher />
           <div className="ml-auto flex items-center gap-2">

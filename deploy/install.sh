@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build the dashboard and install PR Reviewer as a systemd user service that starts at login.
+# Build the dashboard and install PR Review Desk as a systemd user service that starts at login.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 PROJECT_DIR="$(pwd)"
@@ -22,10 +22,10 @@ systemctl --user restart pr-reviewer.service
 
 sleep 3
 if systemctl --user is-active --quiet pr-reviewer.service; then
-  echo "PR Reviewer is running at http://127.0.0.1:8484"
+  echo "PR Review Desk is running at http://127.0.0.1:8484"
   echo "Logs: journalctl --user -u pr-reviewer -f"
 else
-  echo "PR Reviewer failed to start. Recent logs:" >&2
+  echo "PR Review Desk failed to start. Recent logs:" >&2
   journalctl --user -u pr-reviewer -n 30 --no-pager >&2
   exit 1
 fi

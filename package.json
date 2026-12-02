@@ -4,12 +4,12 @@
   "description": "Claude Code reviews your GitHub pull requests; you approve every comment before it's posted.",
   "license": "MIT",
   "author": "Nishad CP",
-  "homepage": "https://github.com/nishadcptn/pr-reviewer#readme",
+  "homepage": "https://github.com/nishadcptn/pr-review-desk#readme",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/nishadcptn/pr-reviewer.git"
+    "url": "git+https://github.com/nishadcptn/pr-review-desk.git"
   },
-  "bugs": "https://github.com/nishadcptn/pr-reviewer/issues",
+  "bugs": "https://github.com/nishadcptn/pr-review-desk/issues",
   "keywords": ["github", "code-review", "pull-requests", "claude-code", "ai-code-review"],
   "bin": {
     "pr-review-desk": "bin/pr-review-desk.js"

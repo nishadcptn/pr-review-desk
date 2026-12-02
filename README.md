@@ -1,10 +1,10 @@
-# PR Reviewer
+# PR Review Desk
 
 A local service that watches your GitHub repositories and has [Claude Code](https://docs.anthropic.com/en/docs/claude-code) review every new pull request. **Nothing is posted automatically.** You read each finding in a dashboard, then **Accept & post**, **Edit** or **Decline** it. Accepted findings are posted as review comments under your own GitHub account.
 
 Run it on your own machine with one command, `npx pr-review-desk`, using the `gh` and `claude` logins you already have. Or run it from a clone, in Docker, or [on a server for your team](docs/server.md) with sign-in, projects and roles. You don't install anything in the repositories you watch: no workflow, no webhook.
 
-> PR Reviewer is an independent project. It isn't affiliated with or endorsed by Anthropic or GitHub.
+> PR Review Desk is an independent project. It isn't affiliated with or endorsed by Anthropic or GitHub.
 
 ## Features
 
@@ -75,8 +75,8 @@ This is the way to go if you want to change the code, or run it as a background 
 - [Claude Code](https://docs.anthropic.com/en/docs/claude-code), logged in (`claude`). Reviews use your Claude subscription or API key, so they count toward your usage limits or your bill.
 
 ```sh
-git clone https://github.com/nishadcptn/pr-reviewer.git
-cd pr-reviewer
+git clone https://github.com/nishadcptn/pr-review-desk.git
+cd pr-review-desk
 uv sync
 (cd frontend && npm ci && npm run build)
 uv run pr-reviewer
@@ -142,9 +142,9 @@ The image includes `gh` and `git`, and installs Claude Code on first start, so y
 
    - **A token for your Claude subscription (easiest).** On your own machine, run `claude setup-token`, approve in the browser, and put the token it prints in `.env` as `CLAUDE_CODE_OAUTH_TOKEN=sk-ant-oat...`. It lasts about a year and doesn't affect your own `claude` login.
    - **An API key**, billed per use: `PRR_CLAUDE_AUTH=api_key` and `ANTHROPIC_API_KEY=...` in `.env`.
-   - **Log the container in** after starting it: `docker compose exec -it pr-reviewer claude`, type `/login`, then `/exit`. The login is kept in the data folder.
+   - **Log the container in** after starting it: `docker compose exec -it pr-review-desk claude`, type `/login`, then `/exit`. The login is kept in the data folder.
 
-   Then start it. This downloads the published image (`ghcr.io/nishadcptn/pr-reviewer`); add `--build` to build it from this folder instead:
+   Then start it. This downloads the published image (`ghcr.io/nishadcptn/pr-review-desk`); add `--build` to build it from this folder instead:
 
    ```sh
    docker compose up -d
@@ -158,7 +158,7 @@ To keep using the data folder of a direct install (`./data`), and its repositori
 
 ```yaml
 services:
-  pr-reviewer:
+  pr-review-desk:
     volumes:
       - ./data:/data
 ```
