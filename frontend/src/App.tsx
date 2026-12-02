@@ -115,7 +115,7 @@ export default function App() {
 /** "/ Project" breadcrumb that switches which project the dashboard shows. */
 function ProjectSwitcher() {
   const { me, projectId, setProjectId } = useSession();
-  if (me.projects.length < 2 && projectId == null) return null;
+  if (me.projects.length === 0) return null;
   return (
     <>
       <span className="text-xl font-light text-border-strong select-none" aria-hidden="true">
