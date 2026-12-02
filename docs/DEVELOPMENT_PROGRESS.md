@@ -55,3 +55,8 @@
 
 - Task 07 merged through PR #27 at 2533c077b97433844505ea897dce43a252d3630d. Seven of 23 items merged.
 - Task 08 adds project and repository review instructions and validated severity/category controls. Local validation passed 119 backend tests, Ruff, production build, and four Chromium tests.
+
+## Task 09 continuation
+
+- Task 08 merged via PR #28 at c70bc2299aee191b2340b4adc0ac97164772413e. Eight of 23 items merged.
+- Task 09 links re-observed findings across snapshots, deduplicates within a review and preserves human decisions. Local validation passed 121 backend tests, Ruff and four Chromium tests with production build. The dashboard describes omitted findings as no longer reported.

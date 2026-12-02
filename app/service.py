@@ -339,7 +339,9 @@ class Service:
                     self._mark_snapshot_superseded(conn, pr_id, review_id)
                     return True
                 findings = review_rules.keep_findings(result.findings, project_rules, repo_rules)
-                stored = self._write_findings(conn, pr_id, review_id, head_sha, findings, lines)
+                stored = self._write_findings(
+                    conn, pr_id, review_id, head_sha, findings, lines, scopes=(project_rules, repo_rules),
+                )
                 conn.execute(
                     "UPDATE reviews SET status = 'done', summary = ?, finding_count = ?, "
                     "cost_usd = ?, duration_ms = ?, claude_auth = ?, finished_at = ? WHERE id = ?",
@@ -392,36 +394,94 @@ class Service:
 
     @staticmethod
     def _write_findings(conn, pr_id: int, review_id: int, head_sha: str,
-                        findings: list[dict], lines: dict[str, set[int]]) -> int:
+                        findings: list[dict], lines: dict[str, set[int]], *,
+                        scopes: tuple[review_rules.ReviewRules, review_rules.ReviewRules] | None = None) -> int:
+        previous = conn.execute(
+            "SELECT id, fingerprint, line, category, severity, status, "
+            "EXISTS (SELECT 1 FROM finding_posts WHERE finding_id = f.id) AS posting "
+            "FROM findings f WHERE pr_id = ? AND review_id = "
+            "(SELECT id FROM reviews WHERE pr_id = ? AND status = 'done' AND id < ? ORDER BY id DESC LIMIT 1) "
+            "ORDER BY id",
+            (pr_id, pr_id, review_id),
+        ).fetchall()
         conn.execute(
             "UPDATE findings SET status = 'outdated' WHERE pr_id = ? AND status = 'pending' "
-            "AND id NOT IN (SELECT finding_id FROM finding_posts)",
-            (pr_id,),
+            "AND id NOT IN (SELECT finding_id FROM finding_posts)", (pr_id,),
         )
-        decided = {
-            r["fingerprint"]
-            for r in conn.execute(
-                "SELECT fingerprint FROM findings WHERE pr_id = ? AND "
-                "(status IN ('posted', 'declined') OR id IN (SELECT finding_id FROM finding_posts))",
-                (pr_id,),
-            )
-        }
-        stored = 0
-        for f in findings:
-            fp = fingerprint(f["path"], f["title"])
-            if fp in decided:
+        seen: set[tuple[str, str, int | None]] = set()
+        current = []
+        for finding in findings:
+            fp = fingerprint(finding["path"], finding["title"])
+            key = (fp, finding["category"], finding["line"])
+            if key not in seen:
+                current.append((fp, finding))
+                seen.add(key)
+
+        matches = {}
+        used: set[int] = set()
+        for index, (fp, finding) in enumerate(current):
+            exact = next((row for row in previous if row["id"] not in used and
+                          (row["fingerprint"], row["category"], row["line"]) ==
+                          (fp, finding["category"], finding["line"])), None)
+            if exact:
+                matches[index] = exact
+                used.add(exact["id"])
+
+        # Follow a shifted line only when one unmatched finding exists on each side.
+        for index, (fp, finding) in enumerate(current):
+            if index in matches:
                 continue
+            candidates = [row for row in previous if row["id"] not in used
+                          and (row["fingerprint"], row["category"]) == (fp, finding["category"])]
+            remaining = sum(
+                1 for other_index, (other_fp, other) in enumerate(current)
+                if other_index not in matches and (other_fp, other["category"]) == (fp, finding["category"])
+            )
+            if len(candidates) == remaining == 1:
+                matches[index] = candidates[0]
+                used.add(candidates[0]["id"])
+
+        eligible = review_rules.keep_findings(previous, *scopes) if scopes else previous
+        for prior in eligible:
+            if prior["id"] not in used:
+                conn.execute("UPDATE findings SET lifecycle = 'resolved' WHERE id = ?", (prior["id"],))
+
+        stored = 0
+        for index, (fp, f) in enumerate(current):
+            prior = matches.get(index)
+            decided = bool(prior and (prior["status"] in ("posted", "declined") or prior["posting"]))
+            if prior and not decided:
+                # A previous observation may be hidden because its ancestor was decided.
+                decided = conn.execute(
+                    """WITH RECURSIVE history(id, previous_finding_id, status) AS (
+                        SELECT id, previous_finding_id, status FROM findings WHERE id = ?
+                        UNION ALL
+                        SELECT f.id, f.previous_finding_id, f.status
+                        FROM findings f JOIN history h ON f.id = h.previous_finding_id
+                    )
+                    SELECT 1 FROM history WHERE status IN ('posted', 'declined')
+                    OR id IN (SELECT finding_id FROM finding_posts) LIMIT 1""",
+                    (prior["id"],),
+                ).fetchone() is not None
+            if prior is None:
+                decided = conn.execute(
+                    "SELECT 1 FROM findings WHERE pr_id = ? AND fingerprint = ? AND category IS ? AND line IS ? "
+                    "AND (status IN ('posted', 'declined') OR id IN (SELECT finding_id FROM finding_posts)) LIMIT 1",
+                    (pr_id, fp, f["category"], f["line"]),
+                ).fetchone() is not None
             in_diff = bool(f["path"] and f["line"] and f["line"] in lines.get(f["path"], ()))
             conn.execute(
                 "INSERT INTO findings (pr_id, review_id, head_sha, severity, category, path, line, title, "
-                "body, suggestion, in_diff, fingerprint, created_at) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "body, suggestion, in_diff, fingerprint, created_at, status, lifecycle, previous_finding_id) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     pr_id, review_id, head_sha, f["severity"], f["category"], f["path"], f["line"],
                     f["title"], f["body"], f["suggestion"], int(in_diff), fp, now(),
+                    "outdated" if decided else "pending", "persistent" if prior else "new",
+                    prior["id"] if prior else None,
                 ),
             )
-            stored += 1
+            stored += not decided
         return stored
 
 

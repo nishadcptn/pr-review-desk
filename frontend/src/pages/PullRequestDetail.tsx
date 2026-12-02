@@ -477,9 +477,11 @@ function FindingMeta({ f }: { f: Finding }) {
     pending: `Found ${timeAgo(f.created_at)} at ${shortSha(f.head_sha)}`,
     posted: `Posted ${timeAgo(f.decided_at)}${f.decided_by ? ` by ${f.decided_by}` : ""}${f.posted_as ? ` as ${f.posted_as}` : ""}`,
     declined: `Declined ${timeAgo(f.decided_at)}${f.decided_by ? ` by ${f.decided_by}` : ""}`,
-    outdated: `Replaced by a newer review of later commits`,
+    outdated: `Observed at ${shortSha(f.head_sha)}`,
   }[f.status];
-  return <span className="text-xs text-muted">{text}</span>;
+  const lifecycle = { new: "New in this review", persistent: "Also found in the previous review",
+    resolved: "No longer reported" };
+  return <span className="text-xs text-muted">{text}{f.lifecycle && ` · ${lifecycle[f.lifecycle]}`}</span>;
 }
 
 /** The posted comment starts with a bold "[Severity] title" line that the card already shows. */

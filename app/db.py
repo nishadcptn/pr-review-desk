@@ -227,6 +227,8 @@ ADDED_COLUMNS = {
         "project_id": "INTEGER REFERENCES projects(id)",
     },
     "findings": {
+        "lifecycle": "TEXT",
+        "previous_finding_id": "INTEGER REFERENCES findings(id) ON DELETE SET NULL",
         "decided_by": "TEXT",               # who posted or declined it
         "posted_as": "TEXT",                # the GitHub account it was posted from
     },
