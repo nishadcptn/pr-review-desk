@@ -80,6 +80,13 @@ GITHUB_POST_SCOPES = os.environ.get("PRR_GITHUB_POST_SCOPES", "read:user user:em
 
 # ---------------------------------------------------------------- Review providers
 
+JIRA_SITE = os.environ.get("PRR_JIRA_SITE", "").strip().lower()
+JIRA_EMAIL = os.environ.get("PRR_JIRA_EMAIL", "")
+JIRA_API_TOKEN = os.environ.get("PRR_JIRA_API_TOKEN", "")
+JIRA_PROJECT_MAP = os.environ.get("PRR_JIRA_PROJECT_MAP", "")
+JIRA_CRITERIA_FIELD = os.environ.get("PRR_JIRA_CRITERIA_FIELD", "").strip()
+JIRA_AI = _flag("PRR_JIRA_AI")
+
 PR_CHAT_ENABLED = _flag("PRR_PR_CHAT")
 REVIEW_PROVIDER = os.environ.get("PRR_REVIEW_PROVIDER", "claude").strip().lower()
 OPENAI_API_KEY = os.environ.get("PRR_OPENAI_API_KEY") or os.environ.get("OPENAI_API_KEY", "")
@@ -106,9 +113,10 @@ MAX_DIFF_CHARS = 150_000
 
 def problems() -> list[str]:
     """Configuration mistakes that should stop the server from starting."""
+    from . import jira
     from .review_providers import PROVIDERS
 
-    errors = []
+    errors = jira.configuration_problems()
     if not 1 <= REVIEW_WORKERS <= 8:
         errors.append("PRR_REVIEW_WORKERS must be between 1 and 8")
     if REVIEW_PROVIDER not in PROVIDERS:

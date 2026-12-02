@@ -28,9 +28,17 @@ def post_json(url: str, payload: dict, headers: dict[str, str]) -> dict:
         headers={"Content-Type": "application/json", **headers},
         method="POST",
     )
+    return _request_json(request, config.REVIEW_TIMEOUT_SECONDS)
+
+
+def get_json(url: str, headers: dict[str, str], *, timeout: int = 10) -> dict:
+    return _request_json(Request(url, headers=headers, method="GET"), timeout)
+
+
+def _request_json(request: Request, timeout: int) -> dict:
     try:
         opener = _LOCAL_OPENER if request.host.split(":")[0] == "127.0.0.1" else _OPENER
-        with opener.open(request, timeout=config.REVIEW_TIMEOUT_SECONDS) as response:
+        with opener.open(request, timeout=timeout) as response:
             raw = response.read(_MAX_RESPONSE + 1)
     except HTTPError as error:
         raise ProviderHTTPError(f"Review provider returned HTTP {error.code}") from None

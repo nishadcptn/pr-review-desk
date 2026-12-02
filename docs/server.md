@@ -188,3 +188,14 @@ Set `PRR_PR_CHAT=1` and restart to enable chat for users who can request reviews
 ### Review workers and restart recovery
 
 Set `PRR_REVIEW_WORKERS` to an integer from 1 to 8 (default 1). Queued and running review state lives in SQLite. Workers claim jobs transactionally and renew their leases while running. A replacement process waits up to 90 seconds for an interrupted lease to expire, then retries the review at most twice. Use the same concurrency setting for processes sharing a database. A provider error leaves a failed review available for manual retry. After a crash, an interrupted provider call may already have consumed quota before the replacement worker retries.
+
+### Jira Cloud acceptance criteria
+
+The Jira integration is disabled until deployment administrators map dashboard projects to Jira project keys. All dashboard members who can view a mapped project can see its linked acceptance criteria. Use an account restricted to the tickets those members may read.
+
+- `PRR_JIRA_SITE` is the Jira Cloud hostname, such as `example.atlassian.net`.
+- `PRR_JIRA_EMAIL` and `PRR_JIRA_API_TOKEN` are the service account email and token.
+- `PRR_JIRA_PROJECT_MAP` maps dashboard project IDs to permitted Jira project key prefixes, for example `{"2":["APP","QA"]}`.
+- `PRR_JIRA_CRITERIA_FIELD` optionally selects a field such as `customfield_1234`. Otherwise the app reads an **Acceptance criteria** heading in the issue description.
+
+The app reads up to three allowed Jira keys found in a PR title, head branch, or description. Set `PRR_JIRA_AI=1` only when Jira criteria may be sent to the configured AI review provider. The assessment uses a bounded diff and is advisory. It does not execute tests or modify Jira or GitHub.

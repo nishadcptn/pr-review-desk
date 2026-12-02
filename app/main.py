@@ -14,7 +14,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import access, auth, config, db, github, manage, pr_chat, review_providers
+from . import access, auth, config, db, github, jira, manage, pr_chat, review_providers
 from .access import LOCAL_USER, User, audit, in_list, load_user, project_of, require, scope_ids
 from .review_rules import ReviewRules, for_api
 from .service import (
@@ -619,6 +619,8 @@ async def get_pr(request: Request, pr_id: int):
     reviews = db.rows("SELECT * FROM reviews WHERE pr_id = ? ORDER BY id DESC LIMIT 20", (pr_id,))
     for review in reviews:
         review["impact"] = json.loads(review["impact"]) if review["impact"] else None
+        jira_data = json.loads(review["jira_assessment"]) if review["jira_assessment"] else None
+        review["jira_assessment"] = jira.visible(jira_data, project["id"])
     pr["last_viewed_at"] = pr.pop("my_last_viewed_at")
     return {
         "pr": _pr_out(pr),
