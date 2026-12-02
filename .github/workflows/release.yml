@@ -1,6 +1,10 @@
 # Publishes `npx pr-review-desk` when a version tag is pushed, for example:
 #   git tag v0.2.0 && git push origin v0.2.0
-# Needs an npm automation token in the repository secret NPM_TOKEN.
+#
+# Uses npm Trusted Publishing: GitHub Actions proves who it is to npm, so there is no npm
+# token to store. Set it up once on npmjs.com: package pr-review-desk → Settings →
+# Trusted Publisher → GitHub Actions, user nishadcptn, repository pr-reviewer,
+# workflow release.yml. See CONTRIBUTING.md → Releasing.
 name: Release
 
 on:
@@ -9,7 +13,7 @@ on:
 
 permissions:
   contents: read
-  id-token: write   # npm provenance
+  id-token: write   # lets npm verify this workflow; also signs provenance
 
 jobs:
   npm:
@@ -20,12 +24,12 @@ jobs:
         with:
           node-version: 22
           registry-url: https://registry.npmjs.org
+      - name: Trusted Publishing needs npm 11.5.1 or later
+        run: npm install -g npm@latest
       - name: Versions match the tag
         run: |
           tag=${GITHUB_REF_NAME#v}
           test "$(node -p "require('./package.json').version")" = "$tag" || { echo "package.json version isn't $tag"; exit 1; }
           grep -q "^version = \"$tag\"" pyproject.toml || { echo "pyproject.toml version isn't $tag"; exit 1; }
       - name: Publish
-        run: npm publish --provenance --access public
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: npm publish --access public
