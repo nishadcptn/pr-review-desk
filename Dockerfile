@@ -5,7 +5,7 @@
 # container installs it from npm on first start, into the data volume (docker-entrypoint.sh).
 
 # Base images. Dependabot proposes updates.
-FROM node:22-bookworm-slim AS node-base
+FROM node:25-bookworm-slim AS node-base
 FROM ghcr.io/astral-sh/uv:0.13.12 AS uv
 
 # Node.js with a current npm: the npm bundled with Node 22 carries packages with known vulnerabilities.
@@ -20,7 +20,7 @@ COPY frontend/ ./
 RUN npm run build
 
 
-FROM python:3.13-slim-bookworm
+FROM python:3.15-slim-bookworm
 
 # The GitHub CLI release to install. Its download is checked against the release's checksums.
 ARG GH_VERSION=2.106.0
