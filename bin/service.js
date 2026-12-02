@@ -12,6 +12,10 @@ const path = require("node:path");
 const NAME = "pr-review-desk";
 const LAUNCHD_LABEL = "dev.pr-review-desk";
 
+function escapeRegExp(s) {
+  return String(s).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
 function configDir() {
   if (process.platform === "darwin") return path.join(os.homedir(), "Library", "Application Support", NAME);
   if (process.platform === "win32") return path.join(process.env.APPDATA || os.homedir(), NAME);
@@ -205,7 +209,7 @@ ${Object.entries(env).map(([k, v]) => `    <key>${xml(k)}</key><string>${xml(v)}
   status() {
     const r = sh("launchctl", ["print", `${domain()}/${LAUNCHD_LABEL}`]);
     const pid = Number(r.out.match(/\bpid = (\d+)/)?.[1]) || null;
-    const disabled = new RegExp(`"${LAUNCHD_LABEL.replace(/\./g, "\\.")}" => (disabled|true)`).test(sh("launchctl", ["print-disabled", domain()]).out);
+    const disabled = new RegExp(`"${escapeRegExp(LAUNCHD_LABEL)}" => (disabled|true)`).test(sh("launchctl", ["print-disabled", domain()]).out);
     return { running: r.ok && !!pid, state: r.ok ? r.out.match(/\bstate = (\S+)/)?.[1] || "loaded" : "not loaded", pid, since: null, atLogin: r.ok && !disabled };
   },
   logs: (state, opts) => tailFile(logFile(state), opts),
