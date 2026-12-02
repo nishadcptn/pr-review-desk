@@ -59,7 +59,7 @@ def test_init_adds_finding_post_claims_to_an_existing_database():
     db.init()
 
     columns = db.rows("PRAGMA table_info(finding_posts)")
-    assert {c["name"] for c in columns} == {"finding_id", "marker", "body", "edited", "decided_by", "posted_as"}
-    foreign_key = db.row("PRAGMA foreign_key_list(finding_posts)")
+    assert {c["name"] for c in columns} == {"finding_id", "marker", "body", "edited", "decided_by", "posted_as", "project_id"}
+    foreign_key = next(row for row in db.rows("PRAGMA foreign_key_list(finding_posts)") if row["table"] == "findings")
     assert foreign_key["table"] == "findings"
     assert foreign_key["on_delete"] == "CASCADE"

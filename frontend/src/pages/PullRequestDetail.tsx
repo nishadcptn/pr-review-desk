@@ -355,14 +355,15 @@ function FindingCard({
   const canTriage = permissions.includes("triage");
   const [editing, setEditing] = useState(false);
   const [text, setText] = useState(f.draft_comment ?? "");
-  const [busy, setBusy] = useState<"accept" | "decline" | "restore" | null>(null);
+  const [busy, setBusy] = useState<"accept" | "decline" | "dismiss" | "restore" | null>(null);
+  const [reason, setReason] = useState("");
   const toast = useToast();
 
-  const act = async (action: "accept" | "decline" | "restore", body?: unknown) => {
+  const act = async (action: "accept" | "decline" | "dismiss" | "restore", body?: unknown) => {
     setBusy(action);
     try {
-      await api(`/findings/${f.id}/${action}`, { method: "POST", body: body ?? {} });
-      toast("success", action === "accept" ? "Comment posted to GitHub" : action === "decline" ? "Finding declined" : "Moved back to Needs decision");
+      await api(`/findings/${f.id}/${action}`, { method: "POST", body: body ?? (reason && (action === "decline" || action === "dismiss") ? { reason } : {}) });
+      toast("success", action === "accept" ? "Comment posted to GitHub" : action === "decline" ? "Finding declined" : action === "dismiss" ? "Finding dismissed" : "Moved back to Needs decision");
       setEditing(false);
       onChange();
     } catch (e) {
@@ -444,9 +445,24 @@ function FindingCard({
               </>
             ) : (
               <>
+                {canTriage && (
+                  <select aria-label="Feedback reason" className="h-8 rounded-md border border-border bg-panel px-2 text-[13px]"
+                    value={reason} disabled={!!busy} onChange={(event) => setReason(event.target.value)}>
+                    <option value="">Reason (optional)</option>
+                    <option value="incorrect">Incorrect finding</option>
+                    <option value="duplicate">Duplicate</option>
+                    <option value="out_of_scope">Out of scope</option>
+                    <option value="low_value">Low value</option>
+                  </select>
+                )}
                 <Button size="sm" variant="ghost" icon={<X className="size-4" />} loading={busy === "decline"} disabled={!!busy} onClick={() => act("decline")}>
                   Decline
                 </Button>
+                {canTriage && (
+                  <Button size="sm" variant="ghost" loading={busy === "dismiss"} disabled={!!busy} onClick={() => act("dismiss")}>
+                    Dismiss
+                  </Button>
+                )}
                 {canPost && (
                   <>
                     <Button size="sm" icon={<Pencil className="size-3.5" />} disabled={!!busy} onClick={() => { setText(f.draft_comment ?? ""); setEditing(true); }}>
@@ -479,7 +495,7 @@ function FindingMeta({ f }: { f: Finding }) {
   const text = {
     pending: `Found ${timeAgo(f.created_at)} at ${shortSha(f.head_sha)}`,
     posted: `Posted ${timeAgo(f.decided_at)}${f.decided_by ? ` by ${f.decided_by}` : ""}${f.posted_as ? ` as ${f.posted_as}` : ""}`,
-    declined: `Declined ${timeAgo(f.decided_at)}${f.decided_by ? ` by ${f.decided_by}` : ""}`,
+    declined: `${f.feedback_decision === "dismissed" ? "Dismissed" : "Declined"} ${timeAgo(f.decided_at)}${f.decided_by ? ` by ${f.decided_by}` : ""}`,
     outdated: `Observed at ${shortSha(f.head_sha)}`,
   }[f.status];
   const lifecycle = { new: "New in this review", persistent: "Also found in the previous review",

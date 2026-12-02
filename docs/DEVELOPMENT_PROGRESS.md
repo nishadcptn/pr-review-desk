@@ -75,3 +75,8 @@
 
 - Task 11 merged through PR #31 at d6c9d001fcbefe6a43865ab215790e9446bc54d7. Eleven of 23 items merged.
 - Task 12 adds backend pagination, repository/state/author/review filters, sorting and debounced search. Local validation passed 129 backend tests, Ruff, build and five Chromium tests.
+
+## Task 13 continuation
+
+- Task 12 merged through PR #32 at f2738194f9f619dc1c08fcd8c9c752e176cadfe9. Twelve of 23 items merged.
+- Task 13 persists project-scoped finding decisions and structured reasons. Local category relevance only changes the ordering of same-severity pending findings. 132 backend tests, Ruff, production build and five Chromium tests passed.

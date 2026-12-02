@@ -614,7 +614,7 @@ def _review_verdicts(reviews: list[dict]) -> tuple[list[str], list[str]]:
 # ---------------------------------------------------------------- human decisions
 
 FINDING_WITH_PR = """
-    SELECT f.*, p.number, p.repo_id, p.head_sha AS current_head_sha, r.full_name
+    SELECT f.*, p.number, p.repo_id, p.head_sha AS current_head_sha, r.full_name, r.project_id
     FROM findings f
     JOIN pull_requests p ON p.id = f.pr_id
     JOIN repos r ON r.id = p.repo_id
@@ -653,13 +653,15 @@ def _credit(text: str, poster: Poster) -> str:
     return f"{text}\n\n<sub>Posted by {poster.on_behalf_of} with PR Review Desk</sub>"
 
 
-def accept_finding(finding_id: int, body: str | None, poster: Poster | None = None) -> tuple[dict, dict | None]:
+def accept_finding(
+    finding_id: int, body: str | None, poster: Poster | None = None, project_id: int | None = None,
+) -> tuple[dict, dict | None]:
     poster = poster or Poster()
     with db.tx() as conn:
         conn.execute("BEGIN IMMEDIATE")
         f = conn.execute(FINDING_WITH_PR, (finding_id,)).fetchone()
-        if not f:
-            raise DecisionError("Finding not found")
+        if not f or (project_id is not None and f["project_id"] != project_id):
+            raise DecisionError("Finding not found in this project")
         if f["status"] == "posted":
             return _finding(conn, finding_id), None
         if f["status"] != "pending":
@@ -672,9 +674,9 @@ def accept_finding(finding_id: int, body: str | None, poster: Poster | None = No
             text = (body or "").strip() or compose_comment(dict(f))
             marker = f"<!-- pr-review-desk:{uuid4().hex} -->"
             conn.execute(
-                "INSERT INTO finding_posts (finding_id, marker, body, edited, decided_by, posted_as) "
-                "VALUES (?, ?, ?, ?, ?, ?)",
-                (finding_id, marker, text, int(body is not None), poster.decided_by, poster.login),
+                "INSERT INTO finding_posts (finding_id, marker, body, edited, decided_by, posted_as, project_id) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (finding_id, marker, text, int(body is not None), poster.decided_by, poster.login, f["project_id"]),
             )
 
     if post is not None:
@@ -731,7 +733,7 @@ def _finish_finding_post(finding_id: int, marker: str, url: str) -> tuple[dict, 
     with db.tx() as conn:
         conn.execute("BEGIN IMMEDIATE")
         post = conn.execute(
-            "SELECT body, edited, decided_by, posted_as FROM finding_posts WHERE finding_id = ? AND marker = ?",
+            "SELECT body, edited, decided_by, posted_as, project_id FROM finding_posts WHERE finding_id = ? AND marker = ?",
             (finding_id, marker),
         ).fetchone()
         if post is None:
@@ -744,6 +746,8 @@ def _finish_finding_post(finding_id: int, marker: str, url: str) -> tuple[dict, 
             "decided_by = ?, posted_as = ? WHERE id = ?",
             (post["body"], url, now(), post["decided_by"], post["posted_as"], finding_id),
         )
+        if post["project_id"] is not None:
+            _record_feedback(conn, finding_id, post["project_id"], "accepted", "edited" if post["edited"] else None)
         conn.execute("DELETE FROM finding_posts WHERE finding_id = ?", (finding_id,))
         return _finding(conn, finding_id), {
             "posted_as": post["posted_as"], "edited": bool(post["edited"]), "url": url,
@@ -781,29 +785,51 @@ def _with_location(f: dict, text: str) -> str:
     return f"[`{label}`]({link})\n\n{text}"
 
 
-def decline_finding(finding_id: int, decided_by: str | None = None) -> tuple[dict, bool]:
-    return _set_status(finding_id, "declined", allowed_from="pending", decided_by=decided_by)
+def decline_finding(
+    finding_id: int, decided_by: str | None = None, reason: str | None = None, project_id: int | None = None,
+) -> tuple[dict, bool]:
+    return _set_status(finding_id, "rejected", decided_by, reason, project_id)
 
 
-def restore_finding(finding_id: int) -> tuple[dict, bool]:
-    return _set_status(finding_id, "pending", allowed_from="declined")
+def dismiss_finding(
+    finding_id: int, decided_by: str | None = None, reason: str | None = None, project_id: int | None = None,
+) -> tuple[dict, bool]:
+    return _set_status(finding_id, "dismissed", decided_by, reason, project_id)
 
 
-def _set_status(finding_id: int, status: str, allowed_from: str, decided_by: str | None = None) -> tuple[dict, bool]:
+def restore_finding(finding_id: int, project_id: int | None = None) -> tuple[dict, bool]:
+    return _set_status(finding_id, "restored", None, None, project_id)
+
+
+def _record_feedback(conn, finding_id: int, project_id: int, decision: str, reason: str | None) -> None:
+    conn.execute(
+        "INSERT INTO finding_feedback (finding_id, project_id, decision, reason, created_at) "
+        "VALUES (?, ?, ?, ?, ?)",
+        (finding_id, project_id, decision, reason, now()),
+    )
+
+
+def _set_status(
+    finding_id: int, decision: str, decided_by: str | None, reason: str | None, project_id: int | None,
+) -> tuple[dict, bool]:
+    restoring = decision == "restored"
+    status, allowed_from = ("pending", "declined") if restoring else ("declined", "pending")
     with db.tx() as conn:
         conn.execute("BEGIN IMMEDIATE")
-        f = _finding(conn, finding_id)
-        post = conn.execute("SELECT 1 FROM finding_posts WHERE finding_id = ?", (finding_id,)).fetchone()
-        if post:
+        f = conn.execute(FINDING_WITH_PR, (finding_id,)).fetchone()
+        if not f or (project_id is not None and f["project_id"] != project_id):
+            raise DecisionError("Finding not found in this project")
+        if conn.execute("SELECT 1 FROM finding_posts WHERE finding_id = ?", (finding_id,)).fetchone():
             raise DecisionError("Posting is in progress or its outcome could not be confirmed")
         if f["status"] == status:
-            return f, False
+            return _finding(conn, finding_id), False
         if f["status"] != allowed_from:
             raise DecisionError(f"This finding is already {f['status']}")
         conn.execute(
             "UPDATE findings SET status = ?, decided_at = ?, decided_by = ?, error = NULL WHERE id = ?",
-            (status, now() if status == "declined" else None, decided_by, finding_id),
+            (status, None if restoring else now(), decided_by, finding_id),
         )
+        _record_feedback(conn, finding_id, f["project_id"], decision, reason)
         return _finding(conn, finding_id), True
 
 

@@ -18,7 +18,7 @@ from . import access, auth, config, db, github, manage, pr_chat, review_provider
 from .access import LOCAL_USER, User, audit, in_list, load_user, project_of, require, scope_ids
 from .review_rules import ReviewRules, for_api
 from .service import (
-    ACTIVE_STATUSES, DecisionError, Poster, accept_finding, approve_pr, compose_comment, decline_finding,
+    ACTIVE_STATUSES, DecisionError, Poster, accept_finding, approve_pr, compose_comment, decline_finding, dismiss_finding,
     now, restore_finding, service,
 )
 
@@ -588,9 +588,31 @@ async def get_pr(request: Request, pr_id: int):
         {"seen": pr["my_last_viewed_at"], "me": viewer["me"], "pr_id": pr_id},
     )
     findings = db.rows(
-        f"SELECT f.* FROM findings f WHERE f.pr_id = ? "
-        f"ORDER BY f.status = 'outdated', {SEVERITY_ORDER}, f.path, f.line",
-        (pr_id,),
+        f"""
+        WITH recent AS (
+            SELECT event.decision, item.category
+            FROM finding_feedback event
+            JOIN findings item ON item.id = event.finding_id
+            JOIN pull_requests pull ON pull.id = item.pr_id
+            JOIN repos repo ON repo.id = pull.repo_id
+            WHERE event.project_id = :project AND repo.project_id = :project
+              AND event.id = (SELECT MAX(id) FROM finding_feedback
+                              WHERE finding_id = event.finding_id AND project_id = :project)
+            ORDER BY event.id DESC LIMIT 100
+        ), relevance AS (
+            SELECT category, SUM(CASE decision WHEN 'accepted' THEN 1 WHEN 'rejected' THEN -1 ELSE 0 END) AS score
+            FROM recent GROUP BY category
+        )
+        SELECT f.*,
+            (SELECT decision FROM finding_feedback WHERE finding_id = f.id AND project_id = :project
+             ORDER BY id DESC LIMIT 1) AS feedback_decision
+        FROM findings f LEFT JOIN relevance ON relevance.category = f.category
+        WHERE f.pr_id = :pr
+        ORDER BY f.status = 'outdated', {SEVERITY_ORDER},
+                 CASE WHEN f.status = 'pending' THEN COALESCE(relevance.score, 0) ELSE 0 END DESC,
+                 f.path, f.line
+        """,
+        {"pr": pr_id, "project": project["id"]},
     )
     for f in findings:
         f["draft_comment"] = compose_comment(f) if f["status"] == "pending" else None
@@ -736,20 +758,36 @@ def accept(request: Request, finding_id: int, body: AcceptFinding):
     user = current(request)
     project = require(user, project_of("finding", finding_id), "post")
     poster = _poster(user, project)
-    finding, details = _decide(accept_finding, finding_id, body.body, poster)
+    finding, details = _decide(accept_finding, finding_id, body.body, poster, project["id"])
     if details is not None:
         audit(user, "finding.post", project_id=project["id"], pr_id=finding["pr_id"], finding_id=finding_id,
               detail=details)
     return finding
 
 
+class FindingFeedback(BaseModel):
+    reason: Literal["incorrect", "duplicate", "out_of_scope", "low_value"] | None = None
+
+
 @app.post("/api/findings/{finding_id}/decline")
-def decline(request: Request, finding_id: int):
+def decline(request: Request, finding_id: int, body: FindingFeedback | None = None):
+    return _record_negative_feedback(request, finding_id, body, dismiss=False)
+
+
+@app.post("/api/findings/{finding_id}/dismiss")
+def dismiss(request: Request, finding_id: int, body: FindingFeedback | None = None):
+    return _record_negative_feedback(request, finding_id, body, dismiss=True)
+
+
+def _record_negative_feedback(request: Request, finding_id: int, body: FindingFeedback | None, *, dismiss: bool):
     user = current(request)
     project = require(user, project_of("finding", finding_id), "triage")
-    finding, changed = _decide(decline_finding, finding_id, user.label if config.AUTH_ENABLED else None)
+    operation = dismiss_finding if dismiss else decline_finding
+    reason = body.reason if body else None
+    finding, changed = _decide(operation, finding_id, user.label if config.AUTH_ENABLED else None, reason, project["id"])
     if changed:
-        audit(user, "finding.decline", project_id=project["id"], pr_id=finding["pr_id"], finding_id=finding_id)
+        audit(user, "finding.dismiss" if dismiss else "finding.decline", project_id=project["id"],
+              pr_id=finding["pr_id"], finding_id=finding_id, detail={"reason": reason} if reason else None)
     return finding
 
 
@@ -757,7 +795,7 @@ def decline(request: Request, finding_id: int):
 def restore(request: Request, finding_id: int):
     user = current(request)
     project = require(user, project_of("finding", finding_id), "triage")
-    finding, changed = _decide(restore_finding, finding_id)
+    finding, changed = _decide(restore_finding, finding_id, project["id"])
     if changed:
         audit(user, "finding.restore", project_id=project["id"], pr_id=finding["pr_id"], finding_id=finding_id)
     return finding
