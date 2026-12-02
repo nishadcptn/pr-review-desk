@@ -104,14 +104,17 @@ The image includes `gh`, `git` and Claude Code, so you only need [Docker](https:
 
    - **With sign-in**, to try projects, roles and the audit log: set `PRR_AUTH=on`, `PRR_SECRET_KEY` (`openssl rand -hex 32`), `PRR_ADMIN_EMAILS` and at least one provider. Register the provider with `http://localhost:8484` addresses, for example the callback `http://localhost:8484/api/auth/callback/github`. [docs/server.md](docs/server.md#sign-in-providers) has the steps for each provider. Open the dashboard at `http://localhost:8484` (not `127.0.0.1`) so sign-in comes back to the same address.
 
-4. Start it, then log the container into Claude once. The login is kept in the data folder, separate from your own `claude` login:
+4. Give the container access to Claude, in one of these ways:
+
+   - **A token for your Claude subscription (easiest).** On your own machine, run `claude setup-token`, approve in the browser, and put the token it prints in `.env` as `CLAUDE_CODE_OAUTH_TOKEN=sk-ant-oat...`. It lasts about a year and doesn't affect your own `claude` login.
+   - **An API key**, billed per use: `PRR_CLAUDE_AUTH=api_key` and `ANTHROPIC_API_KEY=...` in `.env`.
+   - **Log the container in** after starting it: `docker compose exec -it pr-reviewer claude`, type `/login`, then `/exit`. The login is kept in the data folder.
+
+   Then start it:
 
    ```sh
    docker compose up -d --build
-   docker compose exec -it pr-reviewer claude    # type /login, follow the link, then /exit
    ```
-
-   Or use an API key instead: `PRR_CLAUDE_AUTH=api_key` and `ANTHROPIC_API_KEY=...` in `.env`.
 
 5. Open http://localhost:8484.
 

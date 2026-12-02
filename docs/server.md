@@ -127,11 +127,14 @@ GitHub counts an approval from this account as the bot's approval. If your branc
 | `login` | Claude Code's own login (a Claude subscription). |
 | `auto` | The login first, then the API key if that fails, for example at a usage limit. |
 
-To use a Claude login in Docker, log the container in once. The login is kept in the data volume (`/data/claude`), so it survives upgrades:
+To use a Claude subscription in Docker, either:
 
-```sh
-docker compose exec -it pr-reviewer claude    # type /login, follow the link, then /exit
-```
+- run `claude setup-token` on any machine where you can open a browser, and set the token it prints as `CLAUDE_CODE_OAUTH_TOKEN` in `.env` (it lasts about a year), or
+- log the container in once; the login is kept in the data volume (`/data/claude`), so it survives upgrades:
+
+  ```sh
+  docker compose exec -it pr-reviewer claude    # type /login, follow the link, then /exit
+  ```
 
 Don't mount your own `~/.claude` credentials into the container: the container and your own `claude` would refresh the same login and sign each other out.
 
