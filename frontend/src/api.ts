@@ -21,6 +21,14 @@ export interface AuthConfig {
   github_connect: boolean;
 }
 
+export type ReviewCategory = "bug" | "security" | "performance" | "error-handling" | "maintainability" | "testing" | "other";
+
+export interface ReviewRules {
+  instructions: string;
+  minimum_severity: Severity | null;
+  categories: ReviewCategory[] | null;
+}
+
 export interface Project {
   id: number;
   name: string;
@@ -32,6 +40,7 @@ export interface Project {
   model: string | null;
   effort: string | null;
   review_drafts: number | null;
+  review_rules: ReviewRules;
   created_at: string;
   repos: number;
   open_prs: number;
@@ -85,6 +94,7 @@ export interface Repo {
   project_id: number;
   project_name: string;
   full_name: string;
+  review_rules: ReviewRules;
   enabled: number;
   review_existing: number;
   added_at: string;

@@ -1,3 +1,4 @@
+import { ReviewRulesEditor } from "../components/ReviewRulesEditor";
 import { useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 import { CircleAlert, ExternalLink, FolderGit2, Plus, Trash2 } from "lucide-react";
@@ -10,6 +11,7 @@ export default function Repositories() {
   const { me, projectId, can } = useSession();
   const { data: repos, error, reload } = useApi<Repo[]>(withProject("/repos", projectId), 8000, true);
   const [adding, setAdding] = useState(false);
+  const [editingRules, setEditingRules] = useState<Repo | null>(null);
   const toast = useToast();
   const manageable = me.projects.filter((p) => p.permissions.includes("manage"));
   const showProject = projectId == null && me.projects.length > 1;
@@ -133,9 +135,12 @@ export default function Repositories() {
                     </td>
                     <td className="px-5 py-3.5 text-right">
                       {canManage && (
-                        <Button variant="ghost" size="sm" onClick={() => remove(repo)} aria-label={`Remove ${repo.full_name}`}>
-                          <Trash2 className="size-4" />
-                        </Button>
+                        <div className="flex justify-end gap-1">
+                          <Button size="sm" onClick={() => setEditingRules(repo)}>Review rules</Button>
+                          <Button variant="ghost" size="sm" onClick={() => remove(repo)} aria-label={`Remove ${repo.full_name}`}>
+                            <Trash2 className="size-4" />
+                          </Button>
+                        </div>
                       )}
                     </td>
                   </tr>
@@ -146,6 +151,12 @@ export default function Repositories() {
           </div>
         )}
       </Card>
+      {editingRules && (
+        <Modal open onClose={() => setEditingRules(null)} title={`Review rules for ${editingRules.full_name}`}>
+          <ReviewRulesEditor endpoint={`/repos/${editingRules.id}`} initial={editingRules.review_rules}
+            onSaved={() => { setEditingRules(null); reload(); toast("success", "Review rules saved"); }} />
+        </Modal>
+      )}
       <AddRepoModal
         open={adding}
         onClose={() => setAdding(false)}

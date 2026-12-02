@@ -50,3 +50,8 @@
 
 - Task 06 merged through PR #26 at 735c0c57cface235874b221c7433b61d91230150. Six of 23 items merged.
 - Task 07 adds Playwright coverage of the production dashboard and CI wiring. Two Chromium tests, the production build, 116 backend tests and npm audit passed locally. Browser tests use mocked API responses.
+
+## Task 08 continuation
+
+- Task 07 merged through PR #27 at 2533c077b97433844505ea897dce43a252d3630d. Seven of 23 items merged.
+- Task 08 adds project and repository review instructions and validated severity/category controls. Local validation passed 119 backend tests, Ruff, production build, and four Chromium tests.

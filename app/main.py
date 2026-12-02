@@ -16,6 +16,7 @@ from pydantic import BaseModel, Field
 
 from . import access, auth, config, db, github, manage
 from .access import LOCAL_USER, User, audit, in_list, load_user, project_of, require, scope_ids
+from .review_rules import ReviewRules, for_api
 from .service import (
     ACTIVE_STATUSES, DecisionError, Poster, accept_finding, approve_pr, compose_comment, decline_finding,
     now, restore_finding, service,
@@ -378,12 +379,13 @@ class AddRepo(BaseModel):
 class UpdateRepo(BaseModel):
     enabled: bool | None = None
     project_id: int | None = None
+    review_rules: ReviewRules | None = None
 
 
 @app.get("/api/repos")
 async def list_repos(request: Request, project_id: int | None = None):
     scope = in_list(scope_ids(current(request), project_id))
-    return db.rows(
+    return [for_api(repo) for repo in db.rows(
         f"""
         SELECT r.*, j.name AS project_name,
             (SELECT COUNT(*) FROM pull_requests p WHERE p.repo_id = r.id AND p.state = 'open') AS open_prs,
@@ -395,7 +397,7 @@ async def list_repos(request: Request, project_id: int | None = None):
         WHERE r.project_id IN {scope}
         ORDER BY r.full_name COLLATE NOCASE
         """
-    )
+    )]
 
 
 @app.post("/api/repos", status_code=201)
@@ -430,7 +432,7 @@ async def add_repo(request: Request, body: AddRepo):
         raise HTTPException(409, f"{info['full_name']} is already being watched")
     audit(user, "repo.add", project_id=project_id, detail={"repo": info["full_name"]})
     service.poll_now.set()
-    return db.row("SELECT * FROM repos WHERE id = ?", (repo_id,))
+    return for_api(db.row("SELECT * FROM repos WHERE id = ?", (repo_id,)))
 
 
 @app.patch("/api/repos/{repo_id}")
@@ -438,17 +440,31 @@ async def update_repo(request: Request, repo_id: int, body: UpdateRepo):
     user = current(request)
     project_id = project_of("repo", repo_id)
     require(user, project_id, "manage")
-    if body.project_id is not None and body.project_id != project_id:
-        require(user, body.project_id, "manage")
-        db.execute("UPDATE repos SET project_id = ? WHERE id = ?", (body.project_id, repo_id))
-        audit(user, "repo.move", project_id=body.project_id, detail={"repo_id": repo_id, "from": project_id})
+    destination = body.project_id if body.project_id is not None else project_id
+    moving = destination != project_id
+    if moving:
+        require(user, destination, "manage")
+    edit_rules = "review_rules" in body.model_fields_set
+    rules = body.review_rules.model_dump_json() if body.review_rules else None
+    with db.tx() as conn:
+        row = conn.execute(
+            "UPDATE repos SET project_id = ?, enabled = COALESCE(?, enabled), "
+            "review_rules = CASE WHEN ? THEN ? ELSE review_rules END "
+            "WHERE id = ? AND project_id = ? RETURNING *",
+            (destination, body.enabled, moving or edit_rules, rules, repo_id, project_id),
+        ).fetchone()
+        if row is None:
+            raise HTTPException(409, "The repository changed. Reload and try again.")
+    if moving:
+        audit(user, "repo.move", project_id=destination, detail={"repo_id": repo_id, "from": project_id})
+    if edit_rules:
+        audit(user, "repo.review_rules", project_id=destination, detail={"repo_id": repo_id})
     if body.enabled is not None:
-        db.execute("UPDATE repos SET enabled = ? WHERE id = ?", (int(body.enabled), repo_id))
-        audit(user, "repo.enable" if body.enabled else "repo.pause", project_id=project_id,
+        audit(user, "repo.enable" if body.enabled else "repo.pause", project_id=destination,
               detail={"repo_id": repo_id})
         if body.enabled:
             service.poll_now.set()
-    return db.row("SELECT * FROM repos WHERE id = ?", (repo_id,))
+    return for_api(dict(row))
 
 
 @app.delete("/api/repos/{repo_id}", status_code=204)

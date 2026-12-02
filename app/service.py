@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from uuid import uuid4
 
-from . import config, db, github, review_providers, reviewer
+from . import config, db, github, review_providers, review_rules, reviewer
 
 log = logging.getLogger("pr_reviewer")
 
@@ -260,7 +260,8 @@ class Service:
 
     def review_pr(self, pr_id: int) -> bool:
         pr = db.row(
-            "SELECT p.*, r.full_name, j.model AS project_model, j.effort AS project_effort "
+            "SELECT p.*, r.full_name, j.model AS project_model, j.effort AS project_effort, "
+            "r.review_rules AS repo_rules, j.review_rules AS project_rules "
             "FROM pull_requests p JOIN repos r ON r.id = p.repo_id JOIN projects j ON j.id = r.project_id "
             "WHERE p.id = ?",
             (pr_id,),
@@ -295,6 +296,8 @@ class Service:
             if live.get("state") != "open":
                 raise review_providers.ReviewProviderError("GitHub did not confirm that the PR is open")
 
+            project_rules = review_rules.decode(pr["project_rules"])
+            repo_rules = review_rules.decode(pr["repo_rules"])
             head_sha = live["head"]["sha"]
             base_sha = live["base"]["sha"]
             if not all(re.fullmatch(r"[0-9a-f]{40}", sha) for sha in (head_sha, base_sha)):
@@ -314,6 +317,7 @@ class Service:
                 prompt = reviewer.build_prompt(
                     full_name, live, diff, github.changed_files(diff),
                     reads_worktree=provider.capabilities.reads_worktree,
+                    preferences=(project_rules.instructions, repo_rules.instructions),
                 )
                 result = provider.review(review_providers.ReviewRequest(
                     worktree, prompt, model, effort if provider.capabilities.accepts_effort else "",
@@ -334,7 +338,8 @@ class Service:
                     self._expire_findings(conn, pr_id, current["head_sha"])
                     self._mark_snapshot_superseded(conn, pr_id, review_id)
                     return True
-                stored = self._write_findings(conn, pr_id, review_id, head_sha, result.findings, lines)
+                findings = review_rules.keep_findings(result.findings, project_rules, repo_rules)
+                stored = self._write_findings(conn, pr_id, review_id, head_sha, findings, lines)
                 conn.execute(
                     "UPDATE reviews SET status = 'done', summary = ?, finding_count = ?, "
                     "cost_usd = ?, duration_ms = ?, claude_auth = ?, finished_at = ? WHERE id = ?",
