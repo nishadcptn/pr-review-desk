@@ -134,3 +134,15 @@ def test_open_pr_pagination_rejects_invalid_response(monkeypatch):
     monkeypatch.setattr(github, "gh_api", Mock(return_value={"message": "unexpected"}))
     with pytest.raises(github.GitHubError):
         github.list_open_prs("acme/app")
+
+
+@pytest.mark.parametrize("remote_state, expected", [("OPEN", "open"), ("CLOSED", "closed"), (None, "open")])
+def test_missing_pr_requires_remote_confirmation(monkeypatch, remote_state, expected):
+    pr = make_pr(make_project("Team"), "acme/app", 101)
+    monkeypatch.setattr(github, "list_open_prs", Mock(return_value=[]))
+    activity = {} if remote_state is None else {101: {"state": remote_state}}
+    monkeypatch.setattr(github, "fetch_pr_activity", Mock(return_value=activity))
+
+    Service().poll_all()
+
+    assert db.row("SELECT state FROM pull_requests WHERE id = ?", (pr["pr_id"],))["state"] == expected
