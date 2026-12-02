@@ -190,8 +190,16 @@ export interface Finding {
   draft_comment: string | null;
 }
 
+export interface ReviewImpact {
+  file_count: number;
+  component_count: number;
+  components: { name: string; files: number }[];
+  signals: { label: string; paths: string[] }[];
+}
+
 export interface Review {
   id: number;
+  impact?: ReviewImpact | null;
   pr_id: number;
   head_sha: string | null;
   status: "running" | "done" | "failed";

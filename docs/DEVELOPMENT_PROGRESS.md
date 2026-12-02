@@ -80,3 +80,8 @@
 
 - Task 12 merged through PR #32 at f2738194f9f619dc1c08fcd8c9c752e176cadfe9. Twelve of 23 items merged.
 - Task 13 persists project-scoped finding decisions and structured reasons. Local category relevance only changes the ordering of same-severity pending findings. 132 backend tests, Ruff, production build and five Chromium tests passed.
+
+## Task 14 continuation
+
+- Task 13 merged through PR #33 at 93b243dd7e06d127cdc3b197dfd74ef84a0bcf5c. Thirteen of 23 items merged.
+- Task 14 stores changed-area counts and potential impact cues with evidence on each completed review. 134 backend tests, Ruff, production build and five Chromium tests passed locally.

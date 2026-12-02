@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 from time import time
 from uuid import uuid4
 
-from . import config, db, github, review_providers, review_rules, reviewer
+from . import config, db, github, review_impact, review_providers, review_rules, reviewer
 
 log = logging.getLogger("pr_reviewer")
 
@@ -365,9 +365,11 @@ class Service:
                     raise review_providers.ReviewProviderError("The PR is no longer open")
                 diff = github.local_diff(worktree, base_sha, head_sha)
                 lines = github.commentable_lines(diff)
+                paths = github.changed_files(worktree, base_sha, head_sha)
+                impact = review_impact.analyze(paths)
                 provider = review_providers.get_provider(config.REVIEW_PROVIDER)
                 prompt = reviewer.build_prompt(
-                    full_name, live, diff, github.changed_files(diff),
+                    full_name, live, diff, paths,
                     reads_worktree=provider.capabilities.reads_worktree,
                     preferences=(project_rules.instructions, repo_rules.instructions),
                 )
@@ -397,9 +399,9 @@ class Service:
                     conn, pr_id, review_id, head_sha, findings, lines, scopes=(project_rules, repo_rules),
                 )
                 conn.execute(
-                    "UPDATE reviews SET status = 'done', lease_until = NULL, summary = ?, finding_count = ?, "
+                    "UPDATE reviews SET status = 'done', lease_until = NULL, summary = ?, finding_count = ?, impact = ?, "
                     "cost_usd = ?, duration_ms = ?, claude_auth = ?, finished_at = ? WHERE id = ?",
-                    (result.summary, stored, result.cost_usd, result.duration_ms,
+                    (result.summary, stored, json.dumps(impact), result.cost_usd, result.duration_ms,
                      result.auth_mode, now(), review_id),
                 )
                 conn.execute(

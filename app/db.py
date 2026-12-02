@@ -258,6 +258,7 @@ ADDED_COLUMNS = {
         "posted_as": "TEXT",                # the GitHub account it was posted from
     },
     "reviews": {
+        "impact": "TEXT",
         "lease_owner": "TEXT",
         "lease_until": "INTEGER",
         "claude_auth": "TEXT",              # login | api_key

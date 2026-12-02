@@ -14,8 +14,8 @@ Feature PRs target `release/roadmap-v1`; final release requires maintainer revie
 - [x] Contextual PR chat — Merged
 - [x] Durable jobs and bounded concurrency — Merged
 - [x] Paginated inbox and filters — Merged
-- [ ] Persistent review feedback — In Progress
-- [ ] Risk and impact analysis
+- [x] Persistent review feedback — Merged
+- [ ] Risk and impact analysis — In Progress
 - [ ] Jira acceptance criteria
 - [ ] QA test plans
 - [ ] Multi-agent verification

@@ -88,6 +88,7 @@ def test_review_resolves_project_overrides_and_records_auth_mode(
     }))
     monkeypatch.setattr(github, "pr_worktree", Mock(return_value=nullcontext((tmp_path, head_sha))))
     monkeypatch.setattr(github, "local_diff", Mock(return_value=""))
+    monkeypatch.setattr(github, "changed_files", Mock(return_value=["app/auth.py"]))
     run = Mock(return_value={
         "summary": "Looks good", "findings": [], "cost_usd": 0.01, "duration_ms": 42, "claude_auth": "api_key",
     })
@@ -197,6 +198,7 @@ def test_review_requeues_superseded_snapshot(monkeypatch, tmp_path, change):
     monkeypatch.setattr(github, "pr_worktree", Mock(return_value=nullcontext((tmp_path, fetched_head))))
     diff = Mock(return_value="")
     monkeypatch.setattr(github, "local_diff", diff)
+    monkeypatch.setattr(github, "changed_files", Mock(return_value=[]))
     monkeypatch.setattr(reviewer, "build_prompt", Mock())
 
     def review(*args, **kwargs):
