@@ -1,3 +1,4 @@
+import { ReviewRulesEditor } from "../components/ReviewRulesEditor";
 import { useEffect, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { ArrowLeft, FolderGit2, Trash2, UserPlus, Users } from "lucide-react";
@@ -19,7 +20,7 @@ export default function ProjectDetail() {
   const { id } = useParams();
   const projectId = Number(id);
   const { me, reload: reloadSession } = useSession();
-  const { data: projects, error, setData } = useApi<Project[]>("/projects", 0);
+  const { data: projects, error, setData, reload } = useApi<Project[]>("/projects", 0);
   const { data: globals } = useApi<Settings>("/settings", 0);
   const project = projects?.find((p) => p.id === projectId);
   const toast = useToast();
@@ -96,6 +97,12 @@ export default function ProjectDetail() {
                 </>
               )}
               <ReviewOverrides project={project} globals={globals} disabled={!canManage} onSave={(c) => update(c, "Review settings saved")} />
+              {canManage && project.review_rules && (
+                <div className="border-t border-border px-5 py-4">
+                  <ReviewRulesEditor key={project.id} endpoint={`/projects/${project.id}`} initial={project.review_rules}
+                    onSaved={() => { reload(); toast("success", "Review rules saved"); }} />
+                </div>
+              )}
             </div>
           </Card>
           <ProjectRepos project={project} />

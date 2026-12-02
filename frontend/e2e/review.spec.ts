@@ -85,3 +85,45 @@ test("requests a review and submits an explicit finding decision", async ({ page
   await page.getByRole("button", { name: "Posted 1" }).click();
   await expect(page.getByRole("heading", { name: "Handle empty input" })).toBeVisible();
 });
+
+for (const [theme, width] of [["light", 1280], ["dark", 390]] as const) {
+  test(`saves repository review rules in ${theme} mode`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 840 });
+    await page.emulateMedia({ colorScheme: theme });
+    const settings = { instructions: "", minimum_severity: null, categories: null };
+    await page.route("**/api/**", async (route) => {
+      const request = route.request();
+      const path = new URL(request.url()).pathname;
+      if (path === "/api/me") return route.fulfill({ json: {
+        auth_enabled: false,
+        user: { id: 1, name: "Reviewer" },
+        service_github_user: "reviewer", projects: [{ ...project, permissions: ["view", "manage"] }],
+      } });
+      if (path === "/api/status") return route.fulfill({ json: { gh_user: "reviewer", queued: 0 } });
+      if (path === "/api/repos") return route.fulfill({ json: [{
+        id: 2, project_id: 1, full_name: "example/tool", review_rules: settings,
+        open_prs: 0, pending_findings: 0, posted_findings: 0, enabled: 1,
+      }] });
+      if (path === "/api/repos/2") {
+        expect(request.method()).toBe("PATCH");
+        expect(request.postDataJSON()).toEqual({
+          review_rules: { ...settings, instructions: "Check API contracts.", minimum_severity: "high" },
+        });
+        return route.fulfill({ json: {} });
+      }
+      return route.fulfill({ status: 404, json: { detail: "Unexpected test route" } });
+    });
+    await page.goto("/repos");
+    const button = page.getByRole("button", { name: "Review rules", exact: true });
+    await button.focus();
+    await page.keyboard.press("Enter");
+    const dialog = page.getByRole("dialog");
+    await expect(dialog).toBeVisible();
+    await expect(page.locator("html")).toHaveCSS("color-scheme", theme);
+    await dialog.getByLabel("Review instructions").fill("Check API contracts.");
+    await dialog.getByLabel("Minimum severity").selectOption("high");
+    await dialog.getByRole("button", { name: "Save review rules" }).click();
+    await expect(page.getByText("Review rules saved")).toBeVisible();
+    await expect(dialog).toBeHidden();
+  });
+}

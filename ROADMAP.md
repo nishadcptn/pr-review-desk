@@ -8,8 +8,8 @@ Feature PRs target `release/roadmap-v1`; final release requires maintainer revie
 - [x] Integrated diff viewer — Merged
 - [x] Provider-neutral AI architecture — Merged
 - [x] Codex, Gemini and local adapters — Merged
-- [ ] Frontend and E2E tests — In Progress
-- [ ] Configurable review rules
+- [x] Frontend and E2E tests — Merged
+- [ ] Configurable review rules — In Progress
 - [ ] Finding lifecycle and incremental reviews
 - [ ] Contextual PR chat
 - [ ] Durable jobs and bounded concurrency

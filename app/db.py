@@ -221,7 +221,9 @@ ADDED_COLUMNS = {
         # activity counts as new for people who haven't opened the PR yet.
         "last_viewed_at": "TEXT",
     },
+    "projects": {"review_rules": "TEXT"},
     "repos": {
+        "review_rules": "TEXT",
         "project_id": "INTEGER REFERENCES projects(id)",
     },
     "findings": {
