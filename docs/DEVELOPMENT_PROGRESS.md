@@ -27,3 +27,8 @@
 - Task 02 merged via PR #22 at f42f10c1c8944395a40f7ba4fe36b4da4fd4036e after 102 local backend tests passed. GitHub Actions had no run on the feature head. Local frontend, migration, and package checks passed. The cloud Docker storage ran out of disk space.
 - Task 03 binds the model and diff to the same fetched Git SHA and handles remote or locally observed snapshot changes before publishing results.
 - Task 03 local validation: 107 backend tests, Ruff, the backend import check, and the frontend type-check and build passed. GitHub Actions is advisory for this feature PR.
+
+## Task 04 continuation
+
+- Task 03 merged via PR #23 at c9b146c87977f23e4cbf810627ef6d48a067da8e. Three of 23 items merged.
+- The integrated diff viewer has paginated GitHub files, bounded patches, and inline finding annotations. 110 backend tests, Ruff and the frontend build passed. Complete source syntax highlighting and verify both themes, mobile layout and keyboard navigation before integration.
