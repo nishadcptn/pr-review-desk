@@ -1,21 +1,24 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { CircleCheck, CircleX, Inbox, LoaderCircle, MessageSquare, RefreshCw } from "lucide-react";
-import { api, useApi, type Overview as OverviewData, type Status } from "../api";
+import { api, useApi, withProject, type Overview as OverviewData } from "../api";
 import { AuthorChip, Badge, Button, Card, CardHeader, EmptyState, ErrorBanner, LoadingBlock, PageHeader, SeverityCounts, cx, useToast } from "../components/ui";
 import { DailyChart, RepoBars, StackedBar } from "../components/charts";
 import { NewReviewBadge } from "./PullRequests";
+import { useSession } from "../session";
 import { formatCost, formatDuration, timeAgo } from "../format";
 import { ActivityItem } from "../components/activity";
 
 export default function Overview() {
+  const { me, projectId, can } = useSession();
+  const project = me.projects.find((p) => p.id === projectId);
   const [limits, setLimits] = useState({ attention: 10, reviews: 8, activity: 12 });
   const { data, error } = useApi<OverviewData>(
-    `/overview?attention_limit=${limits.attention}&reviews_limit=${limits.reviews}&activity_limit=${limits.activity}`,
+    withProject(`/overview?attention_limit=${limits.attention}&reviews_limit=${limits.reviews}&activity_limit=${limits.activity}`, projectId),
     5000,
     true,
   );
-  const { data: status } = useApi<Status>("/status", 0);
+  const myGithub = me.auth_enabled ? me.user.github_login : me.service_github_user;
   const more = (key: keyof typeof limits, by: number) => setLimits((l) => ({ ...l, [key]: l[key] + by }));
   const toast = useToast();
   const [checking, setChecking] = useState(false);
@@ -33,12 +36,18 @@ export default function Overview() {
   return (
     <>
       <PageHeader
-        title="Overview"
-        description="New pull requests are reviewed automatically. Nothing is posted to GitHub until you approve it."
+        title={project ? project.name : me.projects.length > 1 ? "All projects" : "Overview"}
+        description={
+          project?.paused
+            ? "This project is paused: its repositories aren't being checked or reviewed."
+            : "New pull requests are reviewed automatically. Nothing is posted to GitHub until someone approves it."
+        }
         actions={
-          <Button icon={<RefreshCw className="size-4" />} loading={checking} onClick={checkNow}>
-            Check now
-          </Button>
+          can("triage") && (
+            <Button icon={<RefreshCw className="size-4" />} loading={checking} onClick={checkNow}>
+              Check now
+            </Button>
+          )
         }
       />
       {error && <ErrorBanner>{error}</ErrorBanner>}
@@ -112,7 +121,7 @@ export default function Overview() {
                             {!!pr.new_review && <NewReviewBadge />}
                           </div>
                           <div className="mt-1 flex min-w-0 items-center gap-2 text-xs text-muted">
-                            <AuthorChip login={pr.author} me={status?.gh_user} />
+                            <AuthorChip login={pr.author} me={myGithub} />
                             <span className="truncate">
                               {pr.full_name} #{pr.number} · updated {timeAgo(pr.updated_at)}
                             </span>
@@ -173,7 +182,7 @@ export default function Overview() {
                           <div className="truncate text-xs text-muted">
                             {r.full_name.split("/")[1]} #{r.number} · {r.author} ·{" "}
                             {r.status === "done"
-                              ? `${r.finding_count ?? 0} findings · ${formatDuration(r.duration_ms)}`
+                              ? `${r.finding_count ?? 0} findings · ${formatDuration(r.duration_ms)}${r.claude_auth === "api_key" ? " · API key" : ""}`
                               : r.error ?? "failed"}
                           </div>
                         </div>

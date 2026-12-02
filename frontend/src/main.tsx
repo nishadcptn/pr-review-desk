@@ -3,13 +3,17 @@ import { createRoot } from "react-dom/client";
 import { BrowserRouter } from "react-router-dom";
 import App from "./App";
 import { ToastProvider } from "./components/ui";
+import { SessionProvider } from "./session";
+import Login from "./pages/Login";
 import "./index.css";
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <BrowserRouter>
       <ToastProvider>
-        <App />
+        <SessionProvider signedOut={(config) => <Login config={config} />}>
+          <App />
+        </SessionProvider>
       </ToastProvider>
     </BrowserRouter>
   </StrictMode>,

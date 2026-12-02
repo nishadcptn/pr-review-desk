@@ -1,6 +1,7 @@
 """GitHub access through the gh CLI login and git already set up on this machine."""
 
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -15,10 +16,13 @@ class GitHubError(RuntimeError):
     pass
 
 
-def _run(cmd: list[str], *, input: str | None = None, cwd: Path | None = None, timeout: int = 180) -> str:
+def _run(
+    cmd: list[str], *, input: str | None = None, cwd: Path | None = None, timeout: int = 180,
+    env: dict[str, str] | None = None,
+) -> str:
     try:
         proc = subprocess.run(
-            cmd, input=input, cwd=cwd, capture_output=True, text=True, timeout=timeout
+            cmd, input=input, cwd=cwd, capture_output=True, text=True, timeout=timeout, env=env
         )
     except subprocess.TimeoutExpired:
         raise GitHubError(f"Timed out after {timeout}s: {' '.join(cmd[:4])}")
@@ -30,15 +34,17 @@ def _run(cmd: list[str], *, input: str | None = None, cwd: Path | None = None, t
     return proc.stdout
 
 
-def gh(*args: str, input: str | None = None) -> str:
-    return _run([config.GH_BIN, *args], input=input)
+def gh(*args: str, input: str | None = None, token: str | None = None) -> str:
+    # With a token, act as that person instead of the account gh is logged in as.
+    env = {**os.environ, "GH_TOKEN": token} if token else None
+    return _run([config.GH_BIN, *args], input=input, env=env)
 
 
-def gh_api(path: str, *, method: str = "GET", payload: dict | None = None) -> Any:
+def gh_api(path: str, *, method: str = "GET", payload: dict | None = None, token: str | None = None) -> Any:
     args = ["api", "-X", method, path]
     if payload is not None:
         args += ["--input", "-"]
-    out = gh(*args, input=json.dumps(payload) if payload is not None else None)
+    out = gh(*args, input=json.dumps(payload) if payload is not None else None, token=token)
     return json.loads(out) if out.strip() else None
 
 
@@ -86,26 +92,29 @@ def get_pr_diff(full_name: str, number: int) -> str:
     return gh("pr", "diff", str(number), "--repo", full_name, "--color", "never")
 
 
-def post_inline_comment(full_name: str, number: int, commit_id: str, path: str, line: int, body: str) -> str:
+def post_inline_comment(
+    full_name: str, number: int, commit_id: str, path: str, line: int, body: str, token: str | None = None
+) -> str:
     res = gh_api(
         f"repos/{full_name}/pulls/{number}/comments",
         method="POST",
         payload={"body": body, "commit_id": commit_id, "path": path, "line": line, "side": "RIGHT"},
+        token=token,
     )
     return res["html_url"]
 
 
-def post_general_comment(full_name: str, number: int, body: str) -> str:
-    res = gh_api(f"repos/{full_name}/issues/{number}/comments", method="POST", payload={"body": body})
+def post_general_comment(full_name: str, number: int, body: str, token: str | None = None) -> str:
+    res = gh_api(f"repos/{full_name}/issues/{number}/comments", method="POST", payload={"body": body}, token=token)
     return res["html_url"]
 
 
-def approve_pr(full_name: str, number: int, commit_id: str, body: str) -> str:
-    """Submit an approving review as the gh user. GitHub refuses approvals of your own PR."""
+def approve_pr(full_name: str, number: int, commit_id: str, body: str, token: str | None = None) -> str:
+    """Submit an approving review. GitHub refuses approvals of your own PR."""
     payload = {"event": "APPROVE", "commit_id": commit_id}
     if body:
         payload["body"] = body
-    res = gh_api(f"repos/{full_name}/pulls/{number}/reviews", method="POST", payload=payload)
+    res = gh_api(f"repos/{full_name}/pulls/{number}/reviews", method="POST", payload=payload, token=token)
     return res["html_url"]
 
 

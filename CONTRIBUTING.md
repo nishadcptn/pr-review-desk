@@ -39,6 +39,9 @@ PRR_DATA_DIR=./data-dev PRR_PORT=8485 PRR_GH_BIN=/bin/false PRR_CLAUDE_BIN=/bin/
 | Path | What's there |
 | --- | --- |
 | `app/main.py` | HTTP API (FastAPI) and the security middleware |
+| `app/manage.py` | API for projects, members, users and the audit log |
+| `app/access.py` | Roles and permission checks |
+| `app/auth.py` | Sign-in providers, sessions and GitHub tokens |
 | `app/service.py` | Polling GitHub, the review queue, accepting and declining findings |
 | `app/reviewer.py` | The prompt and the headless Claude Code call |
 | `app/github.py` | `gh` and `git` calls, diff parsing |
@@ -52,9 +55,10 @@ PRR_DATA_DIR=./data-dev PRR_PORT=8485 PRR_GH_BIN=/bin/false PRR_CLAUDE_BIN=/bin/
 2. Make sure these pass (CI runs them too):
    ```sh
    uvx ruff check app
+   uv run pytest
    cd frontend && npm run build
    ```
-3. Describe how you tested it. There's no automated test suite yet, so say what you ran by hand. Tests are a very welcome contribution.
+3. Add tests for anything that decides who may do what, and describe how you tested the rest by hand.
 4. Update the README if you change behaviour or configuration.
 
 Some rules the project depends on. Pull requests that break them won't be merged:
@@ -62,6 +66,7 @@ Some rules the project depends on. Pull requests that break them won't be merged
 - Nothing is posted to GitHub unless the user clicks a button.
 - Claude Code stays read-only. Don't add tools that run commands, edit files or reach the network.
 - Endpoints that change state use POST, PUT, PATCH or DELETE, never GET, so they're covered by the `X-PR-Reviewer` check.
+- Every endpoint checks the caller's permission with `access.require(...)` (or scopes its query with `access.scope_ids(...)`), and actions that change something call `access.audit(...)`.
 - Database changes must work on existing databases (add columns through `ADDED_COLUMNS`).
 
 ## License

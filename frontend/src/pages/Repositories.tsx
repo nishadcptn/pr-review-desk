@@ -1,14 +1,28 @@
 import { useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 import { CircleAlert, ExternalLink, FolderGit2, Plus, Trash2 } from "lucide-react";
-import { api, useApi, type Repo } from "../api";
+import { api, useApi, withProject, type Repo } from "../api";
 import { Button, Card, EmptyState, ErrorBanner, Field, LoadingBlock, Modal, PageHeader, Toggle, inputClass, useToast } from "../components/ui";
 import { timeAgo } from "../format";
+import { useSession } from "../session";
 
 export default function Repositories() {
-  const { data: repos, error, reload } = useApi<Repo[]>("/repos", 8000);
+  const { me, projectId, can } = useSession();
+  const { data: repos, error, reload } = useApi<Repo[]>(withProject("/repos", projectId), 8000, true);
   const [adding, setAdding] = useState(false);
   const toast = useToast();
+  const manageable = me.projects.filter((p) => p.permissions.includes("manage"));
+  const showProject = projectId == null && me.projects.length > 1;
+
+  const move = async (repo: Repo, toProject: number) => {
+    try {
+      await api(`/repos/${repo.id}`, { method: "PATCH", body: { project_id: toProject } });
+      toast("success", `Moved ${repo.full_name}`);
+      reload();
+    } catch (e) {
+      toast("error", (e as Error).message);
+    }
+  };
 
   const setEnabled = async (repo: Repo, enabled: boolean) => {
     try {
@@ -35,11 +49,13 @@ export default function Repositories() {
     <>
       <PageHeader
         title="Repositories"
-        description="Repositories checked for new pull requests. Nothing is installed in them; access uses your gh login."
+        description={`Repositories checked for new pull requests. Nothing is installed in them; access uses ${me.auth_enabled ? "the service's" : "your"} gh login.`}
         actions={
-          <Button variant="primary" icon={<Plus className="size-4" />} onClick={() => setAdding(true)}>
-            Add repository
-          </Button>
+          manageable.length > 0 && (
+            <Button variant="primary" icon={<Plus className="size-4" />} onClick={() => setAdding(true)}>
+              Add repository
+            </Button>
+          )
         }
       />
       {error && <ErrorBanner>{error}</ErrorBanner>}
@@ -56,6 +72,7 @@ export default function Repositories() {
               <thead>
                 <tr className="border-b border-border text-left text-xs font-medium tracking-wide text-muted uppercase">
                   <th className="px-5 py-3 font-medium">Repository</th>
+                  {showProject && <th className="px-3 py-3 font-medium">Project</th>}
                   <th className="px-3 py-3 text-right font-medium">Open PRs</th>
                   <th className="px-3 py-3 text-right font-medium">Pending</th>
                   <th className="px-3 py-3 text-right font-medium">Posted</th>
@@ -65,7 +82,9 @@ export default function Repositories() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-border">
-                {repos.map((repo) => (
+                {repos.map((repo) => {
+                  const canManage = can("manage", repo.project_id);
+                  return (
                   <tr key={repo.id} className="hover:bg-subtle/60">
                     <td className="px-5 py-3.5">
                       <div className="flex items-center gap-2">
@@ -83,6 +102,26 @@ export default function Repositories() {
                         </div>
                       )}
                     </td>
+                    {showProject && (
+                      <td className="px-3 py-3.5">
+                        {canManage && manageable.length > 1 ? (
+                          <select
+                            className="h-8 rounded-md border border-border bg-panel px-2 text-[13px]"
+                            value={repo.project_id}
+                            onChange={(e) => move(repo, Number(e.target.value))}
+                            aria-label={`Project of ${repo.full_name}`}
+                          >
+                            {manageable.map((p) => (
+                              <option key={p.id} value={p.id}>
+                                {p.name}
+                              </option>
+                            ))}
+                          </select>
+                        ) : (
+                          <span className="text-muted">{repo.project_name}</span>
+                        )}
+                      </td>
+                    )}
                     <td className="px-3 py-3.5 text-right tabular-nums">{repo.open_prs}</td>
                     <td className="px-3 py-3.5 text-right tabular-nums">
                       {repo.pending_findings ? <span className="font-semibold text-accent">{repo.pending_findings}</span> : <span className="text-muted">0</span>}
@@ -90,27 +129,39 @@ export default function Repositories() {
                     <td className="px-3 py-3.5 text-right tabular-nums text-muted">{repo.posted_findings}</td>
                     <td className="px-3 py-3.5 whitespace-nowrap text-muted">{timeAgo(repo.last_polled_at)}</td>
                     <td className="px-3 py-3.5">
-                      <Toggle checked={!!repo.enabled} onChange={(v) => setEnabled(repo, v)} label={`Watch ${repo.full_name}`} />
+                      <Toggle checked={!!repo.enabled} disabled={!canManage} onChange={(v) => setEnabled(repo, v)} label={`Watch ${repo.full_name}`} />
                     </td>
                     <td className="px-5 py-3.5 text-right">
-                      <Button variant="ghost" size="sm" onClick={() => remove(repo)} aria-label={`Remove ${repo.full_name}`}>
-                        <Trash2 className="size-4" />
-                      </Button>
+                      {canManage && (
+                        <Button variant="ghost" size="sm" onClick={() => remove(repo)} aria-label={`Remove ${repo.full_name}`}>
+                          <Trash2 className="size-4" />
+                        </Button>
+                      )}
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>
         )}
       </Card>
-      <AddRepoModal open={adding} onClose={() => setAdding(false)} onAdded={reload} />
+      <AddRepoModal
+        open={adding}
+        onClose={() => setAdding(false)}
+        onAdded={reload}
+        projects={manageable}
+        defaultProject={projectId != null && manageable.some((p) => p.id === projectId) ? projectId : manageable[0]?.id}
+      />
     </>
   );
 }
 
-function AddRepoModal({ open, onClose, onAdded }: { open: boolean; onClose: () => void; onAdded: () => void }) {
+function AddRepoModal({
+  open, onClose, onAdded, projects, defaultProject,
+}: { open: boolean; onClose: () => void; onAdded: () => void; projects: { id: number; name: string }[]; defaultProject?: number }) {
   const [repo, setRepo] = useState("");
+  const [project, setProject] = useState<number | undefined>(defaultProject);
   const [reviewExisting, setReviewExisting] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -121,7 +172,7 @@ function AddRepoModal({ open, onClose, onAdded }: { open: boolean; onClose: () =
     setSaving(true);
     setError(null);
     try {
-      const added = await api<Repo>("/repos", { method: "POST", body: { repo, review_existing: reviewExisting } });
+      const added = await api<Repo>("/repos", { method: "POST", body: { repo, project_id: project ?? defaultProject, review_existing: reviewExisting } });
       toast("success", `Now watching ${added.full_name}`);
       setRepo("");
       setReviewExisting(false);
@@ -141,6 +192,17 @@ function AddRepoModal({ open, onClose, onAdded }: { open: boolean; onClose: () =
         <Field label="Repository" hint="owner/repo or a github.com URL">
           <input autoFocus className={inputClass} placeholder="octocat/hello-world" value={repo} onChange={(e) => setRepo(e.target.value)} />
         </Field>
+        {projects.length > 1 && (
+          <Field label="Project">
+            <select className={inputClass} value={project ?? defaultProject} onChange={(e) => setProject(Number(e.target.value))}>
+              {projects.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+            </select>
+          </Field>
+        )}
         <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-border p-3">
           <input type="checkbox" className="mt-0.5 size-4 accent-[var(--accent)]" checked={reviewExisting} onChange={(e) => setReviewExisting(e.target.checked)} />
           <span>

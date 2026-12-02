@@ -3,17 +3,20 @@ import { Link, useParams } from "react-router-dom";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { ArrowLeft, Check, CircleAlert, CircleCheck, ExternalLink, FileCode, GitBranch, Inbox, MessageSquare, Pencil, RefreshCw, Sparkles, Undo2, X } from "lucide-react";
-import { api, useApi, type Activity, type Finding, type FindingStatus, type PullRequest, type Review, type Severity, type Status } from "../api";
+import { api, useApi, type Activity, type Finding, type FindingStatus, type Permission, type PullRequest, type Review, type Severity } from "../api";
 import { AuthorChip, Badge, Button, Card, EmptyState, ErrorBanner, LoadingBlock, Modal, ReviewStatusBadge, SeverityBadge, cx, useToast } from "../components/ui";
 import { formatCost, formatDuration, shortSha, timeAgo } from "../format";
 import { NewReviewBadge, PrIcon, pullsLink } from "./PullRequests";
 import { ActivityItem, PrStateChips } from "../components/activity";
+import { useSession } from "../session";
 
 interface Detail {
   pr: PullRequest;
   findings: Finding[];
   reviews: Review[];
   activity: Activity[];
+  project: { id: number; name: string; require_own_github: boolean };
+  permissions: Permission[];
 }
 
 const TABS: { key: FindingStatus; label: string }[] = [
@@ -31,8 +34,8 @@ export default function PullRequestDetail() {
   const [bulkPosting, setBulkPosting] = useState(false);
   const [requesting, setRequesting] = useState(false);
   const [approving, setApproving] = useState(false);
-  const { data: status } = useApi<Status>("/status", 0);
-  const me = status?.gh_user ?? null;
+  const session = useSession();
+  const me = session.me.auth_enabled ? session.me.user.github_login : session.me.service_github_user;
   const toast = useToast();
 
   // Remember what was new when you opened the PR, then mark it seen. The highlights
@@ -58,6 +61,7 @@ export default function PullRequestDetail() {
   if (!data) return <LoadingBlock />;
 
   const { pr, reviews } = data;
+  const can = (p: Permission) => data.permissions.includes(p);
   const latest = reviews[0];
   const shown = data.findings.filter((f) => f.status === tab && (severity === "all" || f.severity === severity));
   const busy = pr.review_status === "queued" || pr.review_status === "reviewing";
@@ -128,12 +132,12 @@ export default function PullRequestDetail() {
           <a href={pr.url} target="_blank" rel="noreferrer">
             <Button icon={<ExternalLink className="size-4" />}>GitHub</Button>
           </a>
-          {pr.state === "open" && (
+          {pr.state === "open" && can("triage") && (
             <Button icon={<RefreshCw className="size-4" />} onClick={requestReview} loading={requesting} disabled={busy}>
               {pr.review_status === "skipped" || pr.review_status === "new" ? "Review now" : "Re-review"}
             </Button>
           )}
-          {pr.state === "open" && (
+          {pr.state === "open" && can("approve") && (
             <Button
               variant="success"
               icon={<CircleCheck className="size-4" />}
@@ -147,7 +151,7 @@ export default function PullRequestDetail() {
         </div>
       </div>
 
-      <ApproveDialog open={approving} onClose={() => setApproving(false)} pr={pr} pending={counts.pending} onDone={reload} />
+      <ApproveDialog open={approving} onClose={() => setApproving(false)} pr={pr} project={data.project} pending={counts.pending} onDone={reload} />
       <GitHubStatus pr={pr} pending={counts.pending} />
       <ReviewSummary pr={pr} latest={latest} />
 
@@ -181,7 +185,7 @@ export default function PullRequestDetail() {
               </button>
             ))}
           </div>
-          {tab === "pending" && shown.length > 1 && (
+          {tab === "pending" && shown.length > 1 && can("post") && (
             <Button size="sm" variant="success" icon={<Check className="size-4" />} loading={bulkPosting} onClick={postAllShown}>
               Post all {shown.length}
             </Button>
@@ -200,7 +204,7 @@ export default function PullRequestDetail() {
       ) : (
         <div className="space-y-3">
           {shown.map((f) => (
-            <FindingCard key={f.id} finding={f} pr={pr} isNew={isNewFinding(f)} onChange={reload} />
+            <FindingCard key={f.id} finding={f} pr={pr} isNew={isNewFinding(f)} permissions={data.permissions} onChange={reload} />
           ))}
         </div>
       )}
@@ -257,16 +261,21 @@ function ReviewSummary({ pr, latest }: { pr: PullRequest; latest: Review | undef
 
 const APPROVE_PRESETS = ["Looks good to me!", "LGTM 🚀", "Looks good, thanks for the changes!"];
 
-function ApproveDialog({ open, onClose, pr, pending, onDone }: { open: boolean; onClose: () => void; pr: PullRequest; pending: number; onDone: () => void }) {
+function ApproveDialog({
+  open, onClose, pr, project, pending, onDone,
+}: { open: boolean; onClose: () => void; pr: PullRequest; project: Detail["project"]; pending: number; onDone: () => void }) {
   const [text, setText] = useState(APPROVE_PRESETS[0]);
   const [busy, setBusy] = useState(false);
+  const { me } = useSession();
   const toast = useToast();
+  const asSelf = me.auth_enabled && me.user.can_post_as_self;
+  const blocked = me.auth_enabled && project.require_own_github && !asSelf;
 
   const submit = async () => {
     setBusy(true);
     try {
-      await api(`/prs/${pr.id}/approve`, { method: "POST", body: { body: text } });
-      toast("success", `Approved #${pr.number} on GitHub`);
+      const res = await api<{ posted_as: string | null }>(`/prs/${pr.id}/approve`, { method: "POST", body: { body: text } });
+      toast("success", `Approved #${pr.number} on GitHub${res.posted_as ? ` as ${res.posted_as}` : ""}`);
       onClose();
       onDone();
     } catch (e) {
@@ -301,8 +310,22 @@ function ApproveDialog({ open, onClose, pr, pending, onDone }: { open: boolean; 
         className="w-full resize-y rounded-lg border border-border bg-bg p-3 text-sm leading-relaxed outline-none focus:border-accent focus:ring-3 focus:ring-accent/15"
       />
       <p className="mt-1 text-xs text-muted">
-        Submitted as an approving review under your GitHub account, at commit <code className="font-mono">{shortSha(pr.head_sha)}</code>. GitHub Markdown.
+        {!me.auth_enabled ? (
+          <>Submitted as an approving review under your GitHub account</>
+        ) : asSelf ? (
+          <>Submitted as an approving review from your GitHub account, {me.user.github_login}</>
+        ) : (
+          <>
+            Submitted from the service's GitHub account{me.service_github_user ? ` (${me.service_github_user})` : ""}, with "Posted by {me.user.name}" added
+          </>
+        )}
+        , at commit <code className="font-mono">{shortSha(pr.head_sha)}</code>. GitHub Markdown.
       </p>
+      {blocked && (
+        <p className="mt-3 rounded-lg border border-high/30 bg-high-soft px-3 py-2 text-[13px] text-high">
+          {project.name} needs approvals from your own GitHub account. <a href="/account" className="underline">Connect GitHub</a> first.
+        </p>
+      )}
       {pending > 0 && (
         <p className="mt-3 rounded-lg border border-medium/30 bg-medium-soft px-3 py-2 text-[13px] text-medium">
           {pending} finding{pending === 1 ? " is" : "s are"} still waiting for your decision.
@@ -312,7 +335,7 @@ function ApproveDialog({ open, onClose, pr, pending, onDone }: { open: boolean; 
         <Button variant="ghost" onClick={onClose} disabled={busy}>
           Cancel
         </Button>
-        <Button variant="success" icon={<CircleCheck className="size-4" />} loading={busy} onClick={submit}>
+        <Button variant="success" icon={<CircleCheck className="size-4" />} loading={busy} disabled={blocked} onClick={submit}>
           Approve
         </Button>
       </div>
@@ -320,7 +343,11 @@ function ApproveDialog({ open, onClose, pr, pending, onDone }: { open: boolean; 
   );
 }
 
-function FindingCard({ finding: f, pr, isNew, onChange }: { finding: Finding; pr: PullRequest; isNew: boolean; onChange: () => void }) {
+function FindingCard({
+  finding: f, pr, isNew, permissions, onChange,
+}: { finding: Finding; pr: PullRequest; isNew: boolean; permissions: Permission[]; onChange: () => void }) {
+  const canPost = permissions.includes("post");
+  const canTriage = permissions.includes("triage");
   const [editing, setEditing] = useState(false);
   const [text, setText] = useState(f.draft_comment ?? "");
   const [busy, setBusy] = useState<"accept" | "decline" | "restore" | null>(null);
@@ -400,6 +427,7 @@ function FindingCard({ finding: f, pr, isNew, onChange }: { finding: Finding; pr
         <FindingMeta f={f} />
         <div className="flex gap-2">
           {f.status === "pending" &&
+            canTriage &&
             (editing ? (
               <>
                 <Button size="sm" variant="ghost" onClick={() => { setEditing(false); setText(f.draft_comment ?? ""); }}>
@@ -414,12 +442,16 @@ function FindingCard({ finding: f, pr, isNew, onChange }: { finding: Finding; pr
                 <Button size="sm" variant="ghost" icon={<X className="size-4" />} loading={busy === "decline"} disabled={!!busy} onClick={() => act("decline")}>
                   Decline
                 </Button>
-                <Button size="sm" icon={<Pencil className="size-3.5" />} disabled={!!busy} onClick={() => { setText(f.draft_comment ?? ""); setEditing(true); }}>
-                  Edit
-                </Button>
-                <Button size="sm" variant="success" icon={<Check className="size-4" />} loading={busy === "accept"} disabled={!!busy} onClick={() => act("accept")}>
-                  Accept &amp; post
-                </Button>
+                {canPost && (
+                  <>
+                    <Button size="sm" icon={<Pencil className="size-3.5" />} disabled={!!busy} onClick={() => { setText(f.draft_comment ?? ""); setEditing(true); }}>
+                      Edit
+                    </Button>
+                    <Button size="sm" variant="success" icon={<Check className="size-4" />} loading={busy === "accept"} disabled={!!busy} onClick={() => act("accept")}>
+                      Accept &amp; post
+                    </Button>
+                  </>
+                )}
               </>
             ))}
           {f.status === "posted" && f.comment_url && (
@@ -427,7 +459,7 @@ function FindingCard({ finding: f, pr, isNew, onChange }: { finding: Finding; pr
               <Button size="sm" icon={<ExternalLink className="size-3.5" />}>View on GitHub</Button>
             </a>
           )}
-          {f.status === "declined" && (
+          {f.status === "declined" && canTriage && (
             <Button size="sm" variant="ghost" icon={<Undo2 className="size-3.5" />} loading={busy === "restore"} onClick={() => act("restore")}>
               Restore
             </Button>
@@ -441,8 +473,8 @@ function FindingCard({ finding: f, pr, isNew, onChange }: { finding: Finding; pr
 function FindingMeta({ f }: { f: Finding }) {
   const text = {
     pending: `Found ${timeAgo(f.created_at)} at ${shortSha(f.head_sha)}`,
-    posted: `Posted ${timeAgo(f.decided_at)}`,
-    declined: `Declined ${timeAgo(f.decided_at)}`,
+    posted: `Posted ${timeAgo(f.decided_at)}${f.decided_by ? ` by ${f.decided_by}` : ""}${f.posted_as ? ` as ${f.posted_as}` : ""}`,
+    declined: `Declined ${timeAgo(f.decided_at)}${f.decided_by ? ` by ${f.decided_by}` : ""}`,
     outdated: `Replaced by a newer review of later commits`,
   }[f.status];
   return <span className="text-xs text-muted">{text}</span>;
@@ -466,6 +498,7 @@ function ReviewHistory({ reviews }: { reviews: Review[] }) {
               <span className="text-muted">{timeAgo(r.started_at)}</span>
               <span className="text-muted">{formatDuration(r.duration_ms)}</span>
               <span className="text-muted">{formatCost(r.cost_usd)}</span>
+              {r.claude_auth === "api_key" && <Badge className="bg-medium-soft text-medium">API key</Badge>}
               {r.finding_count != null && <span className="text-muted">{r.finding_count} new findings</span>}
               {r.error && <span className="w-full truncate text-xs text-high">{r.error}</span>}
             </li>

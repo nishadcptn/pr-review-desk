@@ -1,0 +1,41 @@
+"""Upgrading installations that predate projects and per-user activity."""
+
+from app import config, db
+
+
+def test_init_backfills_legacy_repos_and_preserves_local_views(monkeypatch, tmp_path):
+    monkeypatch.setattr(config, "DB_PATH", tmp_path / "legacy.db")
+    with db.tx() as conn:
+        # Minimal subset of the old schema; absent tables are created by init().
+        conn.executescript("""
+            CREATE TABLE repos (
+                id INTEGER PRIMARY KEY, full_name TEXT NOT NULL UNIQUE, added_at TEXT NOT NULL
+            );
+            CREATE TABLE pull_requests (
+                id INTEGER PRIMARY KEY, repo_id INTEGER NOT NULL REFERENCES repos(id),
+                number INTEGER NOT NULL, last_viewed_at TEXT
+            );
+            INSERT INTO repos VALUES (1, 'acme/one', '2025-01-01'), (2, 'acme/two', '2025-01-01');
+            INSERT INTO pull_requests VALUES (1, 1, 4, '2025-01-02T00:00:00Z'), (2, 2, 5, NULL);
+        """)
+
+    db.init()
+
+    projects = db.rows("SELECT id, name FROM projects")
+    assert [p["name"] for p in projects] == ["Default"]
+    default_id = projects[0]["id"]
+    assert db.rows("SELECT full_name, project_id FROM repos ORDER BY id") == [
+        {"full_name": "acme/one", "project_id": default_id},
+        {"full_name": "acme/two", "project_id": default_id},
+    ]
+    assert db.rows("SELECT user_id, pr_id, last_viewed_at FROM pr_views") == [
+        {"user_id": 0, "pr_id": 1, "last_viewed_at": "2025-01-02T00:00:00Z"},
+    ]
+
+    db.execute("UPDATE pr_views SET last_viewed_at = '2025-01-03T00:00:00Z' WHERE user_id = 0 AND pr_id = 1")
+    db.init()
+
+    assert db.rows("SELECT id, name FROM projects") == projects
+    assert db.rows("SELECT user_id, pr_id, last_viewed_at FROM pr_views") == [
+        {"user_id": 0, "pr_id": 1, "last_viewed_at": "2025-01-03T00:00:00Z"},
+    ]

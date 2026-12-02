@@ -105,6 +105,94 @@ CREATE TABLE IF NOT EXISTS settings (
     key     TEXT PRIMARY KEY,
     value   TEXT NOT NULL
 );
+
+-- A group of repositories with its own dashboard, settings and members.
+CREATE TABLE IF NOT EXISTS projects (
+    id                  INTEGER PRIMARY KEY,
+    name                TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    description         TEXT NOT NULL DEFAULT '',
+    paused              INTEGER NOT NULL DEFAULT 0,   -- stop polling and reviewing its repos
+    auto_review         INTEGER NOT NULL DEFAULT 1,   -- 0: only review when someone asks
+    roles_enabled       INTEGER NOT NULL DEFAULT 1,   -- 0: every signed-in user may review and post
+    require_own_github  INTEGER NOT NULL DEFAULT 0,   -- approvals must come from the approver's own account
+    model               TEXT,                         -- NULL: use the global setting
+    effort              TEXT,
+    review_drafts       INTEGER,
+    created_at          TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS users (
+    id                      INTEGER PRIMARY KEY,
+    email                   TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    name                    TEXT,
+    avatar_url              TEXT,
+    is_admin                INTEGER NOT NULL DEFAULT 0,
+    disabled                INTEGER NOT NULL DEFAULT 0,
+    created_at              TEXT NOT NULL,
+    last_login_at           TEXT,
+    -- The GitHub account this person posts as, once connected. Tokens are encrypted.
+    github_login            TEXT,
+    github_token            TEXT,
+    github_refresh_token    TEXT,
+    github_token_expires_at TEXT,
+    github_scopes           TEXT
+);
+
+-- Which provider account signs in as which user.
+CREATE TABLE IF NOT EXISTS identities (
+    provider    TEXT NOT NULL,
+    subject     TEXT NOT NULL,
+    user_id     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    PRIMARY KEY (provider, subject)
+);
+
+CREATE TABLE IF NOT EXISTS memberships (
+    user_id     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    project_id  INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    role        TEXT NOT NULL,                        -- viewer | reviewer | approver | admin
+    PRIMARY KEY (user_id, project_id)
+);
+
+CREATE TABLE IF NOT EXISTS sessions (
+    token_hash  TEXT PRIMARY KEY,
+    user_id     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    created_at  TEXT NOT NULL,
+    expires_at  TEXT NOT NULL
+);
+
+-- Short-lived state for a sign-in that is in progress.
+CREATE TABLE IF NOT EXISTS login_states (
+    state       TEXT PRIMARY KEY,
+    provider    TEXT NOT NULL,
+    purpose     TEXT NOT NULL,                        -- login | connect
+    nonce       TEXT NOT NULL,
+    verifier    TEXT NOT NULL,
+    user_id     INTEGER,
+    next_path   TEXT,
+    created_at  TEXT NOT NULL
+);
+
+-- When each person last opened each PR, for "new" markers. User 0 is the local user.
+CREATE TABLE IF NOT EXISTS pr_views (
+    user_id         INTEGER NOT NULL,
+    pr_id           INTEGER NOT NULL REFERENCES pull_requests(id) ON DELETE CASCADE,
+    last_viewed_at  TEXT NOT NULL,
+    PRIMARY KEY (user_id, pr_id)
+);
+
+CREATE TABLE IF NOT EXISTS audit_log (
+    id          INTEGER PRIMARY KEY,
+    at          TEXT NOT NULL,
+    user_id     INTEGER,
+    actor       TEXT NOT NULL,
+    action      TEXT NOT NULL,
+    project_id  INTEGER,
+    pr_id       INTEGER,
+    finding_id  INTEGER,
+    detail      TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_audit_at ON audit_log(at);
 """
 
 # Columns added after the first release. init() adds any that an existing database lacks.
@@ -119,7 +207,19 @@ ADDED_COLUMNS = {
         "closed_at": "TEXT",
         "activity_synced_at": "TEXT",       # the PR's updated_at when its activity was last fetched
         "last_activity_at": "TEXT",         # newest activity by someone else
-        "last_viewed_at": "TEXT",           # when you last opened the PR in the dashboard
+        # Before per-user tracking: when you last opened the PR. Now the point from which
+        # activity counts as new for people who haven't opened the PR yet.
+        "last_viewed_at": "TEXT",
+    },
+    "repos": {
+        "project_id": "INTEGER REFERENCES projects(id)",
+    },
+    "findings": {
+        "decided_by": "TEXT",               # who posted or declined it
+        "posted_as": "TEXT",                # the GitHub account it was posted from
+    },
+    "reviews": {
+        "claude_auth": "TEXT",              # login | api_key
     },
 }
 
@@ -164,6 +264,24 @@ def init() -> None:
                     if name == "last_viewed_at":
                         # Activity from before this feature existed doesn't count as new.
                         conn.execute(f"UPDATE {table} SET last_viewed_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')")
+        _migrate(conn)
+
+
+def _migrate(conn: sqlite3.Connection) -> None:
+    # Repositories from before projects existed go into a "Default" project.
+    if conn.execute("SELECT 1 FROM repos WHERE project_id IS NULL LIMIT 1").fetchone():
+        row = conn.execute("SELECT id FROM projects ORDER BY id LIMIT 1").fetchone()
+        project_id = row["id"] if row else conn.execute(
+            "INSERT INTO projects (name, created_at) VALUES ('Default', strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))"
+        ).lastrowid
+        conn.execute("UPDATE repos SET project_id = ? WHERE project_id IS NULL", (project_id,))
+    # Keep the local user's "last opened" times from before they were tracked per user.
+    conn.execute(
+        "INSERT OR IGNORE INTO pr_views (user_id, pr_id, last_viewed_at) "
+        "SELECT 0, id, last_viewed_at FROM pull_requests WHERE last_viewed_at IS NOT NULL"
+    )
+    conn.execute("DELETE FROM login_states WHERE created_at < strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-1 hour')")
+    conn.execute("DELETE FROM sessions WHERE expires_at < strftime('%Y-%m-%dT%H:%M:%SZ', 'now')")
 
 
 def rows(sql: str, params: tuple | dict = ()) -> list[dict]:

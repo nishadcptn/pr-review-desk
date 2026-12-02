@@ -1,7 +1,11 @@
 import { NavLink, Route, Routes } from "react-router-dom";
-import { CircleAlert, FolderGit2, GitPullRequest, History as HistoryIcon, LayoutDashboard, LoaderCircle, Settings as SettingsIcon } from "lucide-react";
-import { useApi, type Status } from "./api";
-import { cx } from "./components/ui";
+import {
+  Boxes, CircleAlert, FolderGit2, GitPullRequest, History as HistoryIcon, LayoutDashboard, LoaderCircle, LogOut,
+  ScrollText, Settings as SettingsIcon, Users as UsersIcon,
+} from "lucide-react";
+import { api, useApi, withProject, type Status } from "./api";
+import { Avatar, cx } from "./components/ui";
+import { useSession } from "./session";
 import { timeAgo } from "./format";
 import Overview from "./pages/Overview";
 import Repositories from "./pages/Repositories";
@@ -9,17 +13,31 @@ import PullRequests from "./pages/PullRequests";
 import PullRequestDetail from "./pages/PullRequestDetail";
 import History from "./pages/History";
 import Settings from "./pages/Settings";
+import Projects from "./pages/Projects";
+import ProjectDetail from "./pages/ProjectDetail";
+import Users from "./pages/Users";
+import AuditLog from "./pages/AuditLog";
+import Account from "./pages/Account";
 
-const NAV = [
-  { to: "/", label: "Overview", icon: LayoutDashboard, end: true },
-  { to: "/pulls", label: "Pull requests", icon: GitPullRequest },
-  { to: "/repos", label: "Repositories", icon: FolderGit2 },
-  { to: "/history", label: "History", icon: HistoryIcon },
-  { to: "/settings", label: "Settings", icon: SettingsIcon },
-];
+function useNav() {
+  const { me, can } = useSession();
+  const auth = me.auth_enabled;
+  return [
+    { to: "/", label: "Overview", icon: LayoutDashboard, end: true },
+    { to: "/pulls", label: "Pull requests", icon: GitPullRequest },
+    { to: "/repos", label: "Repositories", icon: FolderGit2 },
+    { to: "/history", label: "History", icon: HistoryIcon },
+    { to: "/projects", label: "Projects", icon: Boxes },
+    ...(auth && me.user.is_admin ? [{ to: "/users", label: "Users", icon: UsersIcon }] : []),
+    ...(auth && (me.user.is_admin || can("manage")) ? [{ to: "/audit", label: "Audit log", icon: ScrollText }] : []),
+    { to: "/settings", label: "Settings", icon: SettingsIcon },
+  ].map((item) => ({ end: false, ...item }));
+}
 
 export default function App() {
-  const { data: status } = useApi<Status>("/status", 4000);
+  const { projectId } = useSession();
+  const { data: status } = useApi<Status>(withProject("/status", projectId), 4000, true);
+  const nav = useNav();
 
   return (
     <div className="flex min-h-screen">
@@ -33,8 +51,9 @@ export default function App() {
             <div className="text-xs text-muted">You approve every comment</div>
           </div>
         </div>
+        <ProjectSwitcher />
         <nav className="flex flex-col gap-0.5 px-3">
-          {NAV.map(({ to, label, icon: Icon, end }) => (
+          {nav.map(({ to, label, icon: Icon, end }) => (
             <NavLink
               key={to}
               to={to}
@@ -59,8 +78,9 @@ export default function App() {
             </NavLink>
           ))}
         </nav>
-        <div className="mt-auto border-t border-border p-4">
+        <div className="mt-auto space-y-3 border-t border-border p-4">
           <StatusPanel status={status} />
+          <AccountBox />
         </div>
       </aside>
 
@@ -74,6 +94,11 @@ export default function App() {
             <Route path="/repos" element={<Repositories />} />
             <Route path="/history" element={<History />} />
             <Route path="/settings" element={<Settings />} />
+            <Route path="/projects" element={<Projects />} />
+            <Route path="/projects/:id" element={<ProjectDetail />} />
+            <Route path="/users" element={<Users />} />
+            <Route path="/audit" element={<AuditLog />} />
+            <Route path="/account" element={<Account />} />
           </Routes>
         </main>
       </div>
@@ -81,16 +106,69 @@ export default function App() {
   );
 }
 
+function ProjectSwitcher() {
+  const { me, projectId, setProjectId } = useSession();
+  if (me.projects.length < 2 && projectId == null) return null;
+  return (
+    <div className="mb-3 px-3">
+      <label className="mb-1 block px-1 text-[11px] font-medium tracking-wide text-muted uppercase">Project</label>
+      <select
+        value={projectId ?? ""}
+        onChange={(e) => setProjectId(e.target.value ? Number(e.target.value) : null)}
+        className="h-9 w-full rounded-lg border border-border bg-panel px-2.5 text-sm outline-none focus:border-accent"
+      >
+        <option value="">All projects</option>
+        {me.projects.map((p) => (
+          <option key={p.id} value={p.id}>
+            {p.name}
+            {p.paused ? " (paused)" : ""}
+          </option>
+        ))}
+      </select>
+    </div>
+  );
+}
+
+function AccountBox() {
+  const { me } = useSession();
+  if (!me.auth_enabled) return null;
+  const signOut = async () => {
+    await api("/auth/logout", { method: "POST" }).catch(() => {});
+    window.location.href = "/";
+  };
+  return (
+    <div className="flex items-center gap-2 text-xs">
+      <NavLink to="/account" className="flex min-w-0 flex-1 items-center gap-2 rounded-md p-1 -m-1 hover:bg-subtle">
+        {me.user.avatar_url ? (
+          <img src={me.user.avatar_url} alt="" className="size-7 shrink-0 rounded-full bg-subtle" />
+        ) : (
+          <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-accent-soft font-semibold text-accent">
+            {me.user.name.slice(0, 1).toUpperCase()}
+          </span>
+        )}
+        <span className="min-w-0">
+          <span className="block truncate font-medium text-fg">{me.user.name}</span>
+          <span className="block truncate text-muted">{me.user.is_admin ? "Administrator" : me.user.email}</span>
+        </span>
+      </NavLink>
+      <button onClick={signOut} className="rounded-md p-1.5 text-muted hover:bg-subtle hover:text-fg" aria-label="Sign out" title="Sign out">
+        <LogOut className="size-4" />
+      </button>
+    </div>
+  );
+}
+
 function StatusPanel({ status }: { status: Status | null }) {
+  const { me } = useSession();
   if (!status) return null;
   return (
     <div className="space-y-2.5 text-xs">
       {status.gh_user ? (
         <div className="flex items-center gap-2">
-          <img src={`https://github.com/${status.gh_user}.png?size=48`} alt="" className="size-6 rounded-full bg-subtle" />
+          <Avatar login={status.gh_user} className="size-6" />
           <div className="min-w-0">
             <div className="truncate font-medium text-fg">{status.gh_user}</div>
-            <div className="text-muted">Comments post as you</div>
+            <div className="text-muted">{me.auth_enabled ? "Service GitHub account" : "Comments post as you"}</div>
           </div>
         </div>
       ) : (
@@ -120,9 +198,10 @@ function StatusPanel({ status }: { status: Status | null }) {
 }
 
 function MobileNav() {
+  const nav = useNav();
   return (
     <div className="flex gap-1 overflow-x-auto border-b border-border bg-sidebar px-3 py-2 md:hidden">
-      {NAV.map(({ to, label, end }) => (
+      {nav.map(({ to, label, end }) => (
         <NavLink
           key={to}
           to={to}

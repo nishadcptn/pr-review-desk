@@ -4,8 +4,86 @@ export type Severity = "high" | "medium" | "low";
 export type ReviewStatus = "new" | "queued" | "reviewing" | "done" | "failed" | "skipped";
 export type FindingStatus = "pending" | "posted" | "declined" | "outdated";
 
+export type Role = "viewer" | "reviewer" | "approver" | "admin";
+export type Permission = "view" | "triage" | "post" | "approve" | "manage";
+
+export interface Me {
+  auth_enabled: boolean;
+  user: { id: number; email: string; name: string; avatar_url: string | null; is_admin: boolean; github_login: string | null; can_post_as_self: boolean };
+  projects: { id: number; name: string; paused: number; role: Role | null; permissions: Permission[] }[];
+  github_connect: boolean;
+  service_github_user: string | null;
+}
+
+export interface AuthConfig {
+  enabled: boolean;
+  providers: { id: string; name: string }[];
+  github_connect: boolean;
+}
+
+export interface Project {
+  id: number;
+  name: string;
+  description: string;
+  paused: number;
+  auto_review: number;
+  roles_enabled: number;
+  require_own_github: number;
+  model: string | null;
+  effort: string | null;
+  review_drafts: number | null;
+  created_at: string;
+  repos: number;
+  open_prs: number;
+  pending: number;
+  members: number;
+  role: Role | null;
+  permissions: Permission[];
+}
+
+export interface Member {
+  id: number;
+  email: string;
+  name: string | null;
+  avatar_url: string | null;
+  github_login: string | null;
+  disabled: number;
+  role: Role;
+}
+
+export interface UserRow {
+  id: number;
+  email: string;
+  name: string | null;
+  avatar_url: string | null;
+  is_admin: number;
+  disabled: number;
+  created_at: string;
+  last_login_at: string | null;
+  github_login: string | null;
+  github_connected: number;
+  projects?: { role: Role; project_id: number; project_name: string }[];
+}
+
+export interface AuditEntry {
+  id: number;
+  at: string;
+  user_id: number | null;
+  actor: string;
+  action: string;
+  project_id: number | null;
+  project_name: string | null;
+  pr_id: number | null;
+  pr_number: number | null;
+  full_name: string | null;
+  finding_id: number | null;
+  detail: Record<string, unknown> | null;
+}
+
 export interface Repo {
   id: number;
+  project_id: number;
+  project_name: string;
   full_name: string;
   enabled: number;
   review_existing: number;
@@ -28,6 +106,7 @@ export interface PendingCounts {
 export interface PullRequest extends PendingCounts {
   id: number;
   repo_id: number;
+  project_id: number;
   full_name: string;
   number: number;
   title: string;
@@ -93,6 +172,8 @@ export interface Finding {
   error: string | null;
   created_at: string;
   decided_at: string | null;
+  decided_by: string | null;
+  posted_as: string | null;
   draft_comment: string | null;
 }
 
@@ -106,6 +187,7 @@ export interface Review {
   finding_count: number | null;
   cost_usd: number | null;
   duration_ms: number | null;
+  claude_auth: "login" | "api_key" | null;
   started_at: string;
   finished_at: string | null;
 }
@@ -113,8 +195,9 @@ export interface Review {
 export interface Status {
   gh_user: string | null;
   gh_error: string | null;
-  claude_bin: string;
-  data_dir: string;
+  claude_bin: string | null;
+  claude_auth: "login" | "api_key" | "auto";
+  data_dir: string | null;
   last_poll_at: string | null;
   polling: boolean;
   current_review: { id: number; number: number; title: string; full_name: string } | null;
@@ -158,6 +241,8 @@ export interface HistoryItem {
   status: "posted" | "declined";
   comment_url: string | null;
   decided_at: string;
+  decided_by: string | null;
+  posted_as: string | null;
   pr_id: number;
   number: number;
   pr_title: string;
@@ -171,7 +256,22 @@ export interface Settings {
   review_drafts: boolean;
 }
 
-export class ApiError extends Error {}
+export class ApiError extends Error {
+  status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.status = status;
+  }
+}
+
+/** Fired when the session has ended, so the app can show the sign-in page. */
+export const SIGNED_OUT_EVENT = "prr:signed-out";
+
+/** Adds `project_id` to an API path when a project is selected. */
+export function withProject(path: string, projectId: number | null): string {
+  if (projectId == null) return path;
+  return `${path}${path.includes("?") ? "&" : "?"}project_id=${projectId}`;
+}
 
 export async function api<T>(path: string, init?: { method?: string; body?: unknown }): Promise<T> {
   const res = await fetch(`/api${path}`, {
@@ -189,7 +289,8 @@ export async function api<T>(path: string, init?: { method?: string; body?: unkn
     } catch {
       /* not JSON */
     }
-    throw new ApiError(message);
+    if (res.status === 401 && !path.startsWith("/me")) window.dispatchEvent(new Event(SIGNED_OUT_EVENT));
+    throw new ApiError(message, res.status);
   }
   return res.status === 204 ? (undefined as T) : res.json();
 }

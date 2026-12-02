@@ -1,0 +1,101 @@
+"""Project review policies at the polling and review service boundaries."""
+
+from contextlib import nullcontext
+from unittest.mock import Mock
+
+import pytest
+
+from app import db, github, reviewer
+from app.service import Service
+from tests.conftest import make_pr, make_project
+
+
+@pytest.mark.parametrize(
+    "global_drafts, project_drafts, auto_review, queued",
+    [
+        (False, None, True, [1]),
+        (True, None, True, [1, 2]),
+        (True, False, True, [1]),
+        (False, True, True, [1, 2]),
+        (True, True, False, []),
+    ],
+)
+@pytest.mark.parametrize("existing", [False, True], ids=["discovery", "new-commit"])
+def test_poll_applies_project_review_policy(
+    monkeypatch, global_drafts, project_drafts, auto_review, queued, existing
+):
+    db.update_settings({"review_drafts": global_drafts})
+    project_id = make_project("Team", review_drafts=project_drafts, auto_review=int(auto_review))
+    repo = "acme/active"
+    if existing:
+        make_pr(project_id, repo, 1)
+        make_pr(project_id, repo, 2)
+    else:
+        db.execute(
+            "INSERT INTO repos (full_name, project_id, added_at, review_existing) VALUES (?, ?, ?, 1)",
+            (repo, project_id, "2025-01-01"),
+        )
+    make_pr(make_project("Paused", paused=1), "acme/paused")
+    disabled = make_pr(project_id, "acme/disabled")
+    db.execute("UPDATE repos SET enabled = 0 WHERE id = ?", (disabled["repo_id"],))
+
+    prs = [
+        {
+            "number": number, "title": "Fix things", "draft": draft,
+            "html_url": f"https://github.com/{repo}/pull/{number}",
+            "base": {"ref": "main"}, "head": {"ref": "change", "sha": "new-head"},
+            "created_at": "2025-01-01", "updated_at": "2025-01-02",
+        }
+        for number, draft in [(1, False), (2, True)]
+    ]
+    list_open = Mock(return_value=prs)
+    monkeypatch.setattr(github, "list_open_prs", list_open)
+    monkeypatch.setattr(github, "fetch_pr_activity", Mock(return_value={}))
+
+    ids = Service().poll_all()
+
+    list_open.assert_called_once_with(repo)
+    rows = db.rows(
+        "SELECT p.id, p.number, p.head_sha, p.review_status FROM pull_requests p "
+        "JOIN repos r ON r.id = p.repo_id WHERE r.full_name = ? ORDER BY p.number", (repo,),
+    )
+    inactive_status = "done" if existing else "skipped"
+    assert [(p["number"], p["head_sha"], p["review_status"]) for p in rows] == [
+        (number, "new-head", "queued" if number in queued else inactive_status) for number in [1, 2]
+    ]
+    assert ids == [p["id"] for p in rows if p["number"] in queued]
+
+
+@pytest.mark.parametrize(
+    "project_model, project_effort, expected_model, expected_effort",
+    [
+        ("project-model", None, "project-model", "high"),
+        (None, "low", "global-model", "low"),
+        ("", "", "", ""),
+    ],
+)
+def test_review_resolves_project_overrides_and_records_auth_mode(
+    monkeypatch, tmp_path, project_model, project_effort, expected_model, expected_effort
+):
+    db.update_settings({"model": "global-model", "effort": "high"})
+    pr_id = make_pr(make_project("Team", model=project_model, effort=project_effort))["pr_id"]
+    db.execute("UPDATE pull_requests SET review_status = 'queued' WHERE id = ?", (pr_id,))
+    monkeypatch.setattr(github, "get_pr", Mock(return_value={
+        "state": "open", "number": 1, "title": "Fix things",
+        "head": {"ref": "change"}, "base": {"ref": "main"},
+    }))
+    monkeypatch.setattr(github, "pr_worktree", Mock(return_value=nullcontext((tmp_path, "abc123"))))
+    monkeypatch.setattr(github, "get_pr_diff", Mock(return_value=""))
+    run = Mock(return_value={
+        "summary": "Looks good", "findings": [], "cost_usd": 0.01, "duration_ms": 42, "claude_auth": "api_key",
+    })
+    monkeypatch.setattr(reviewer, "run_review", run)
+
+    Service().review_pr(pr_id)
+
+    run.assert_called_once()
+    assert run.call_args.args[0] == tmp_path
+    assert run.call_args.kwargs == {"model": expected_model, "effort": expected_effort}
+    assert db.row("SELECT status, claude_auth FROM reviews WHERE pr_id = ? ORDER BY id DESC LIMIT 1", (pr_id,)) == {
+        "status": "done", "claude_auth": "api_key",
+    }

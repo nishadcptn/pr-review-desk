@@ -2,7 +2,7 @@
 
 A local service that watches your GitHub repositories and has [Claude Code](https://docs.anthropic.com/en/docs/claude-code) review every new pull request. **Nothing is posted automatically.** You read each finding in a dashboard, then **Accept & post**, **Edit** or **Decline** it. Accepted findings are posted as review comments under your own GitHub account.
 
-It runs entirely on your machine, using the `gh` and `claude` logins you already have. You don't install anything in the repositories you watch: no GitHub App, no workflow, no webhook.
+Run it on your own machine with the `gh` and `claude` logins you already have, or [on a server for your team](docs/server.md) with sign-in, projects and roles. You don't install anything in the repositories you watch: no workflow, no webhook.
 
 > PR Reviewer is an independent project. It isn't affiliated with or endorsed by Anthropic or GitHub.
 
@@ -13,6 +13,9 @@ It runs entirely on your machine, using the `gh` and `claude` logins you already
 - **Approve from the dashboard.** Submit an approving review with a comment ("Looks good to me!" by default).
 - **See what others are doing.** Approvals, change requests, comments and replies to your comments are tracked and marked as new until you open the PR.
 - **Overview with charts.** Reviews and findings per day, findings by severity, what you've posted or declined, and what's waiting in each repository.
+- **Projects.** Group repositories into projects, each with its own dashboard and settings. Pause a project, review only on request, or use a different model per project.
+- **For teams (optional).** Sign in with Auth0, Google, GitHub or any OpenID Connect provider. Give people a role per project (viewer, reviewer, approver, admin), and see who did what in the audit log. People who connect GitHub post comments and approvals as themselves.
+- **Subscription or API key.** Reviews use your Claude login, an Anthropic API key, or the login with the key as a fallback.
 - **Low API cost.** It polls GitHub with your login and fetches activity in batches, only for PRs that changed.
 
 ## Requirements
@@ -75,12 +78,35 @@ Each poll also tracks what happens on GitHub, so you can tell whether a finding 
 
 Use **Approve** on a PR's page. Pick or write a comment and it's submitted as an approving review under your account, at the PR's latest commit. GitHub doesn't let you approve your own PRs, so the button is disabled on those.
 
+### Projects
+
+Every repository belongs to a project. A fresh install, or an upgrade from a version without projects, starts with a **Default** project. Create more on the **Projects** page and pick one in the sidebar to see only its pull requests and charts.
+
+On a project's page you can:
+
+- **Pause** it: its repositories aren't checked or reviewed until you resume it.
+- Turn off **Review automatically**: pull requests are tracked, but only reviewed when someone clicks **Review now**.
+- Use a different **model**, **effort** or **draft** setting from the global ones.
+
+### Teams: sign-in and roles
+
+Login is **off** by default: whoever opens the dashboard can do everything, which is right for running it on your own machine. Turn it on with `PRR_AUTH=on` to run it for a team. [docs/server.md](docs/server.md) covers setting up providers, the service's GitHub account, Docker and HTTPS.
+
+With login on:
+
+- People sign in with **Auth0, Google, GitHub** or another **OpenID Connect** provider. Administrators add them on the **Users** page, or allow a whole email domain.
+- Each person has a **role per project**: viewers see, reviewers also decline findings, approvers also post and approve, project admins also manage the project. Administrators can do everything. A project can turn roles off.
+- **Who posts.** Someone who has connected GitHub posts comments and approvals as themselves. Otherwise they're posted from the service's GitHub account with "Posted by <name>" added. A project can require approvals to come from people's own accounts.
+- **Audit log.** Sign-ins, comments, approvals, declines and every admin change are recorded.
+
 ## Cost
 
 Each review is one headless Claude Code run. The dashboard shows the cost Claude Code reports for each run, and the total for the last 7 days. That figure is what the run would cost at API prices:
 
 - With a **Claude subscription**, you aren't billed that amount; it counts toward your plan's usage limits.
-- With an **API key**, it's roughly what you pay.
+- With an **API key**, it's roughly what you pay. Runs that used the API key are marked **API key**.
+
+`PRR_CLAUDE_AUTH` chooses which is used: `login` (default) for Claude Code's own login, `api_key` for `ANTHROPIC_API_KEY`, or `auto` to use the login and fall back to the API key when the login fails, for example at a usage limit.
 
 To control usage, choose a model and effort level on the **Settings** page, leave **review drafts** off, and only tick "review open PRs" when adding a repository if you mean it.
 
@@ -95,6 +121,12 @@ Poll interval, model, effort and whether to review drafts are set on the **Setti
 | `PRR_DATA_DIR` | `./data` | SQLite database, repository clones, temporary worktrees |
 | `PRR_REVIEW_TIMEOUT` | `1200` | Seconds before a review is stopped |
 | `PRR_GH_BIN`, `PRR_CLAUDE_BIN`, `PRR_GIT_BIN` | found on `PATH` | Paths to the CLIs |
+| `PRR_CLAUDE_AUTH` | `login` | `login`, `api_key` or `auto` (see [Cost](#cost)) |
+| `ANTHROPIC_API_KEY` | | API key for `api_key` and `auto` |
+| `PRR_AUTH` | `off` | `on` to require sign-in |
+| `PRR_PUBLIC_URL` | `http://127.0.0.1:8484` | The address people open; sign-in redirects come back here |
+
+Sign-in providers and the other team settings are listed in [docs/server.md](docs/server.md) and [.env.example](.env.example).
 
 For the background service, add variables to `~/.config/systemd/user/pr-reviewer.service` as `Environment=NAME=value` lines, then run `systemctl --user daemon-reload && systemctl --user restart pr-reviewer`.
 
@@ -102,7 +134,9 @@ For the background service, add variables to `~/.config/systemd/user/pr-reviewer
 
 - **Nothing is posted without a click.** Only the backend holds GitHub access, and it only posts or approves when you press a button.
 - **Claude Code runs read-only.** It runs with `--restricted --tools Read,Grep,Glob`, so it can't run commands, edit files, use the web or MCP servers, or reach GitHub. Any `.claude/` settings or hooks in the reviewed repository are ignored, and the prompt tells Claude to treat the PR's description and code as untrusted data.
-- **The dashboard is for you only.** It has no login and listens on `127.0.0.1`. Requests for unknown host names and cross-site requests that change anything are refused, so web pages you visit can't use it. **Don't expose it on a network** without putting your own authentication in front of it.
+- **Web pages can't use it.** Requests for unknown host names and cross-site requests that change anything are refused.
+- **Login off means local only.** With login off, the server refuses to listen on a network address. To run it for others, turn login on and put it behind HTTPS ([docs/server.md](docs/server.md)).
+- **With login on,** every action is checked against the person's role on the server, sessions use HttpOnly cookies, and GitHub tokens are stored encrypted.
 
 See [SECURITY.md](SECURITY.md) for the full security model and how to report a vulnerability.
 
@@ -115,6 +149,7 @@ Everything stays on your machine, in `PRR_DATA_DIR`: the database of PRs, findin
 ```sh
 uv run pr-reviewer                 # API and built dashboard on :8484
 cd frontend && npm run dev         # dashboard with hot reload on :5173, proxies /api to :8484
+uv run pytest                      # tests
 ```
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for the project layout, how to work without touching a real install, and pull request guidelines.
