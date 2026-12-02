@@ -113,10 +113,10 @@ def run_review(cwd: Path, prompt: str, *, model: str = "", effort: str = "") -> 
         return _run_claude(cwd, prompt, model, effort, use_api_key=True)
     try:
         return _run_claude(cwd, prompt, model, effort, use_api_key=False)
-    except ClaudeRunError as e:
+    except ClaudeRunError:
         if config.CLAUDE_AUTH != "auto" or not config.ANTHROPIC_API_KEY:
             raise
-        log.warning("Claude Code failed with its login (%s); retrying with the API key", e)
+        log.warning("Claude Code failed with its login; retrying with the API key")
         return _run_claude(cwd, prompt, model, effort, use_api_key=True)
 
 
