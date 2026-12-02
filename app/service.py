@@ -7,6 +7,7 @@ import logging
 import re
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from uuid import uuid4
 
 from . import db, github, reviewer
 
@@ -320,11 +321,16 @@ class Service:
     ) -> int:
         """Replace still-pending findings with this review's, skipping ones you already decided on."""
         with db.tx() as conn:
-            conn.execute("UPDATE findings SET status = 'outdated' WHERE pr_id = ? AND status = 'pending'", (pr_id,))
+            conn.execute(
+                "UPDATE findings SET status = 'outdated' WHERE pr_id = ? AND status = 'pending' "
+                "AND id NOT IN (SELECT finding_id FROM finding_posts)",
+                (pr_id,),
+            )
             decided = {
                 r["fingerprint"]
                 for r in conn.execute(
-                    "SELECT fingerprint FROM findings WHERE pr_id = ? AND status IN ('posted', 'declined')",
+                    "SELECT fingerprint FROM findings WHERE pr_id = ? AND "
+                    "(status IN ('posted', 'declined') OR id IN (SELECT finding_id FROM finding_posts))",
                     (pr_id,),
                 )
             }
@@ -453,38 +459,99 @@ def _credit(text: str, poster: Poster) -> str:
     return f"{text}\n\n<sub>Posted by {poster.on_behalf_of} with PR Review Desk</sub>"
 
 
-def accept_finding(finding_id: int, body: str | None, poster: Poster | None = None) -> dict:
+def accept_finding(finding_id: int, body: str | None, poster: Poster | None = None) -> tuple[dict, dict | None]:
     poster = poster or Poster()
-    f = db.row(FINDING_WITH_PR, (finding_id,))
-    if not f:
-        raise DecisionError("Finding not found")
-    if f["status"] != "pending":
-        raise DecisionError(f"This finding is already {f['status']}")
+    with db.tx() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        f = conn.execute(FINDING_WITH_PR, (finding_id,)).fetchone()
+        if not f:
+            raise DecisionError("Finding not found")
+        if f["status"] == "posted":
+            return _finding(conn, finding_id), None
+        if f["status"] != "pending":
+            raise DecisionError(f"This finding is already {f['status']}")
 
-    text = (body or "").strip() or compose_comment(f)
-    sent = _credit(text, poster)
+        post = conn.execute("SELECT * FROM finding_posts WHERE finding_id = ?", (finding_id,)).fetchone()
+        if post is None:
+            text = (body or "").strip() or compose_comment(dict(f))
+            marker = f"<!-- pr-review-desk:{uuid4().hex} -->"
+            conn.execute(
+                "INSERT INTO finding_posts (finding_id, marker, body, edited, decided_by, posted_as) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                (finding_id, marker, text, int(body is not None), poster.decided_by, poster.login),
+            )
+
+    if post is not None:
+        try:
+            url = github.find_posted_comment(f["full_name"], f["number"], post["marker"], post["posted_as"], poster.token)
+        except (github.GitHubError, ValueError, KeyError, TypeError):
+            url = None
+        if url is None:
+            raise DecisionError("Posting is in progress or its outcome could not be confirmed. Retry to check GitHub.")
+        return _finish_finding_post(finding_id, post["marker"], url)
+
+    finding = dict(f)
+    sent = f"{_credit(text, poster)}\n\n{marker}"
     try:
         url = None
-        if f["in_diff"]:
+        if finding["in_diff"]:
             try:
                 url = github.post_inline_comment(
-                    f["full_name"], f["number"], f["head_sha"], f["path"], f["line"], sent, token=poster.token
+                    finding["full_name"], finding["number"], finding["head_sha"],
+                    finding["path"], finding["line"], sent, token=poster.token,
                 )
-            except github.GitHubError as e:
-                log.info("Inline comment rejected (%s); posting as a PR comment instead", e)
+            except github.GitHubRejected as error:
+                if error.status != 422:
+                    raise
         if url is None:
-            url = github.post_general_comment(f["full_name"], f["number"], _with_location(f, sent), token=poster.token)
-    except github.GitHubError as e:
-        db.execute("UPDATE findings SET error = ? WHERE id = ?", (str(e), finding_id))
-        who = f"your GitHub account ({poster.login})" if poster.token else "GitHub"
-        raise DecisionError(f"{who} rejected the comment: {e}")
+            url = github.post_general_comment(
+                finding["full_name"], finding["number"], _with_location(finding, sent), token=poster.token,
+            )
+    except github.GitHubRejected:
+        with db.tx() as conn:
+            conn.execute("DELETE FROM finding_posts WHERE finding_id = ? AND marker = ?", (finding_id, marker))
+            conn.execute(
+                "UPDATE findings SET error = ? WHERE id = ? AND status = 'pending'",
+                ("GitHub rejected the comment. Check your GitHub permissions or edit the comment before retrying.",
+                 finding_id),
+            )
+        raise DecisionError("GitHub rejected the comment. You can retry.")
+    except (github.GitHubError, ValueError, KeyError, TypeError):
+        raise DecisionError("GitHub did not confirm the post. Retry to check GitHub before any further action.")
 
-    db.execute(
-        "UPDATE findings SET status = 'posted', posted_body = ?, comment_url = ?, error = NULL, decided_at = ?, "
-        "decided_by = ?, posted_as = ? WHERE id = ?",
-        (text, url, now(), poster.decided_by, poster.login, finding_id),
-    )
-    return db.row("SELECT * FROM findings WHERE id = ?", (finding_id,))
+    if not url:
+        raise DecisionError("GitHub did not return a comment URL. Retry to check GitHub.")
+    return _finish_finding_post(finding_id, marker, url)
+
+
+def _finding(conn, finding_id: int) -> dict:
+    row = conn.execute("SELECT * FROM findings WHERE id = ?", (finding_id,)).fetchone()
+    if row is None:
+        raise DecisionError("Finding not found")
+    return dict(row)
+
+
+def _finish_finding_post(finding_id: int, marker: str, url: str) -> tuple[dict, dict | None]:
+    with db.tx() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        post = conn.execute(
+            "SELECT body, edited, decided_by, posted_as FROM finding_posts WHERE finding_id = ? AND marker = ?",
+            (finding_id, marker),
+        ).fetchone()
+        if post is None:
+            finding = _finding(conn, finding_id)
+            if finding["status"] != "posted":
+                raise DecisionError("Finding post is no longer active")
+            return finding, None
+        conn.execute(
+            "UPDATE findings SET status = 'posted', posted_body = ?, comment_url = ?, error = NULL, decided_at = ?, "
+            "decided_by = ?, posted_as = ? WHERE id = ?",
+            (post["body"], url, now(), post["decided_by"], post["posted_as"], finding_id),
+        )
+        conn.execute("DELETE FROM finding_posts WHERE finding_id = ?", (finding_id,))
+        return _finding(conn, finding_id), {
+            "posted_as": post["posted_as"], "edited": bool(post["edited"]), "url": url,
+        }
 
 
 def approve_pr(pr_id: int, body: str, poster: Poster | None = None) -> dict:
@@ -518,26 +585,30 @@ def _with_location(f: dict, text: str) -> str:
     return f"[`{label}`]({link})\n\n{text}"
 
 
-def decline_finding(finding_id: int, decided_by: str | None = None) -> dict:
-    return _set_status(finding_id, "declined", allowed_from=("pending",), decided_by=decided_by)
+def decline_finding(finding_id: int, decided_by: str | None = None) -> tuple[dict, bool]:
+    return _set_status(finding_id, "declined", allowed_from="pending", decided_by=decided_by)
 
 
-def restore_finding(finding_id: int) -> dict:
-    return _set_status(finding_id, "pending", allowed_from=("declined",))
+def restore_finding(finding_id: int) -> tuple[dict, bool]:
+    return _set_status(finding_id, "pending", allowed_from="declined")
 
 
-def _set_status(finding_id: int, status: str, allowed_from: tuple[str, ...], decided_by: str | None = None) -> dict:
-    f = db.row("SELECT * FROM findings WHERE id = ?", (finding_id,))
-    if not f:
-        raise DecisionError("Finding not found")
-    if f["status"] not in allowed_from:
-        raise DecisionError(f"This finding is already {f['status']}")
-    decided_at = now() if status != "pending" else None
-    db.execute(
-        "UPDATE findings SET status = ?, decided_at = ?, decided_by = ? WHERE id = ?",
-        (status, decided_at, decided_by if status != "pending" else None, finding_id),
-    )
-    return db.row("SELECT * FROM findings WHERE id = ?", (finding_id,))
+def _set_status(finding_id: int, status: str, allowed_from: str, decided_by: str | None = None) -> tuple[dict, bool]:
+    with db.tx() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        f = _finding(conn, finding_id)
+        post = conn.execute("SELECT 1 FROM finding_posts WHERE finding_id = ?", (finding_id,)).fetchone()
+        if post:
+            raise DecisionError("Posting is in progress or its outcome could not be confirmed")
+        if f["status"] == status:
+            return f, False
+        if f["status"] != allowed_from:
+            raise DecisionError(f"This finding is already {f['status']}")
+        conn.execute(
+            "UPDATE findings SET status = ?, decided_at = ?, decided_by = ?, error = NULL WHERE id = ?",
+            (status, now() if status == "declined" else None, decided_by, finding_id),
+        )
+        return _finding(conn, finding_id), True
 
 
 # The one running instance, shared by the API modules.

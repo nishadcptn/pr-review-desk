@@ -16,6 +16,14 @@ class GitHubError(RuntimeError):
     pass
 
 
+class GitHubRejected(GitHubError):
+    """An explicit client error from GitHub, before the requested write took effect."""
+
+    def __init__(self, message: str, status: int):
+        super().__init__(message)
+        self.status = status
+
+
 def _run(
     cmd: list[str], *, input: str | None = None, cwd: Path | None = None, timeout: int = 180,
     env: dict[str, str] | None = None,
@@ -30,6 +38,10 @@ def _run(
         raise GitHubError(f"Command not found: {cmd[0]}")
     if proc.returncode != 0:
         message = (proc.stderr or proc.stdout).strip()
+        if cmd[1:4] == ["api", "-X", "POST"] and "--include" in cmd:
+            status = re.match(r"HTTP/\S+ (400|401|403|404|422|429)\b", proc.stdout)
+            if status:
+                raise GitHubRejected(message, int(status[1]))
         raise GitHubError(message or f"{cmd[0]} exited with code {proc.returncode}")
     return proc.stdout
 
@@ -40,11 +52,20 @@ def gh(*args: str, input: str | None = None, token: str | None = None) -> str:
     return _run([config.GH_BIN, *args], input=input, env=env)
 
 
-def gh_api(path: str, *, method: str = "GET", payload: dict | None = None, token: str | None = None) -> Any:
+def gh_api(
+    path: str, *, method: str = "GET", payload: dict | None = None,
+    token: str | None = None, include_status: bool = False,
+) -> Any:
     args = ["api", "-X", method, path]
+    if include_status:
+        args.append("--include")
     if payload is not None:
         args += ["--input", "-"]
     out = gh(*args, input=json.dumps(payload) if payload is not None else None, token=token)
+    if include_status:
+        headers, separator, out = out.partition("\n\n")
+        if not separator or not re.match(r"HTTP/\S+ 2[0-9]{2}\b", headers):
+            raise GitHubError("GitHub returned an unexpected HTTP response")
     return json.loads(out) if out.strip() else None
 
 
@@ -113,13 +134,32 @@ def post_inline_comment(
         method="POST",
         payload={"body": body, "commit_id": commit_id, "path": path, "line": line, "side": "RIGHT"},
         token=token,
+        include_status=True,
     )
     return res["html_url"]
 
 
 def post_general_comment(full_name: str, number: int, body: str, token: str | None = None) -> str:
-    res = gh_api(f"repos/{full_name}/issues/{number}/comments", method="POST", payload={"body": body}, token=token)
+    res = gh_api(
+        f"repos/{full_name}/issues/{number}/comments", method="POST",
+        payload={"body": body}, token=token, include_status=True,
+    )
     return res["html_url"]
+
+
+def find_posted_comment(
+    full_name: str, number: int, marker: str, login: str | None, token: str | None = None
+) -> str | None:
+    for endpoint in (f"pulls/{number}/comments", f"issues/{number}/comments"):
+        output = gh("api", "--paginate", "--slurp", f"repos/{full_name}/{endpoint}?per_page=100", token=token)
+        for page in json.loads(output):
+            for comment in page:
+                author = (comment.get("user") or {}).get("login") or ""
+                if login and author.casefold() != login.casefold():
+                    continue
+                if (comment.get("body") or "").endswith(marker):
+                    return comment["html_url"]
+    return None
 
 
 def approve_pr(full_name: str, number: int, commit_id: str, body: str, token: str | None = None) -> str:

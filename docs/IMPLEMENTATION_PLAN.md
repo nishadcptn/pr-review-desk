@@ -12,6 +12,8 @@ Fetch all pages, deduplicate by PR number, fail safely on a partial listing, and
 
 Preserve authorization and human approval while ensuring simultaneous or repeated decisions post at most one comment. Test recovery after external or local failure.
 
+Acceptance records an atomic SQLite claim before issuing a GitHub write. A retry reconciles an ambiguous result using the original comment marker. Explicit GitHub rejection releases the claim. A crash before GitHub receives the request can leave an unresolved claim. GitHub does not provide a comment idempotency key or definitive negative receipt, so the app keeps the claim in that case to avoid duplicate posts.
+
 ### 03. Immutable commit snapshots
 
 Associate reviews and findings with an immutable head SHA. Detect head changes, preserve prior review history, and requeue when eligible.
