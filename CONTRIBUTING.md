@@ -72,9 +72,12 @@ Some rules the project depends on. Pull requests that break them won't be merged
 
 ## Releasing
 
+Releases are published to npm by the Release workflow with npm **Trusted Publishing**, so there's no npm token to store.
+
 1. Set the same version in `package.json` and `pyproject.toml`, and merge that to `main`.
 2. Tag it: `git tag v0.2.0 && git push origin v0.2.0`.
-3. The Release workflow publishes `pr-review-desk` to npm (it needs the `NPM_TOKEN` repository secret).
+
+One-time setup, already done for `pr-review-desk`: npm can only trust a workflow for a package that exists, so the first version was published by hand (`npm login`, then `npm publish --access public`). Then on npmjs.com, package → **Settings** → **Trusted Publisher** → GitHub Actions, with user `nishadcptn`, repository `pr-reviewer` and workflow `release.yml`. Under **Publishing access**, choose *Require two-factor authentication and disallow tokens*.
 
 To try the npm package before releasing: `npm pack`, then `npx ./pr-review-desk-<version>.tgz`.
 
