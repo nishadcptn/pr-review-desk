@@ -81,7 +81,20 @@ def get_repo(full_name: str) -> dict:
 
 
 def list_open_prs(full_name: str) -> list[dict]:
-    return gh_api(f"repos/{full_name}/pulls?state=open&per_page=100&sort=updated&direction=desc")
+    """Return all open PRs, or raise without returning a partial listing."""
+    # Stable creation order avoids moving existing PRs between pages on updates.
+    path = f"repos/{full_name}/pulls?state=open&per_page=100&sort=created&direction=asc"
+    prs: dict[int, dict] = {}
+    page = 1
+    while True:
+        batch = gh_api(f"{path}&page={page}")
+        if not isinstance(batch, list):
+            raise GitHubError("Unexpected open PR list response")
+        for pr in batch:
+            prs[pr["number"]] = pr
+        if len(batch) < 100:
+            return list(prs.values())
+        page += 1
 
 
 def get_pr(full_name: str, number: int) -> dict:
