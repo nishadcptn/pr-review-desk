@@ -11,8 +11,8 @@ Feature PRs target `release/roadmap-v1`; final release requires maintainer revie
 - [x] Frontend and E2E tests — Merged
 - [x] Configurable review rules — Merged
 - [x] Finding lifecycle and incremental reviews — Merged
-- [ ] Contextual PR chat — In Progress
-- [ ] Durable jobs and bounded concurrency
+- [x] Contextual PR chat — Merged
+- [ ] Durable jobs and bounded concurrency — In Progress
 - [ ] Paginated inbox and filters
 - [ ] Persistent review feedback
 - [ ] Risk and impact analysis

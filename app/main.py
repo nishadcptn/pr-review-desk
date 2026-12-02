@@ -179,14 +179,11 @@ async def me(request: Request):
 async def status(request: Request, project_id: int | None = None):
     user = current(request)
     ids = scope_ids(user, project_id)
-    current_review = None
-    if service.current_pr_id:
-        current_review = db.row(
-            f"SELECT p.id, p.number, p.title, r.full_name FROM pull_requests p "
-            f"JOIN repos r ON r.id = p.repo_id WHERE p.id = ? AND r.project_id IN {in_list(ids)}",
-            (service.current_pr_id,),
-        )
-    queued = service.queued_ids()
+    current_review = db.row(
+        f"SELECT p.id, p.number, p.title, r.full_name FROM pull_requests p "
+        f"JOIN repos r ON r.id = p.repo_id WHERE p.review_status = 'reviewing' "
+        f"AND r.project_id IN {in_list(ids)} ORDER BY p.id LIMIT 1"
+    )
     return {
         "gh_user": service.gh_user,
         "gh_error": service.gh_error,
@@ -198,7 +195,7 @@ async def status(request: Request, project_id: int | None = None):
         "current_review": current_review,
         "queued": db.row(
             f"SELECT COUNT(*) AS n FROM pull_requests p JOIN repos r ON r.id = p.repo_id "
-            f"WHERE p.id IN {in_list(queued)} AND r.project_id IN {in_list(ids)}"
+            f"WHERE p.review_status = 'queued' AND r.project_id IN {in_list(ids)}"
         )["n"],
         "prs_with_new_activity": db.row(
             f"SELECT COUNT(*) AS n FROM pull_requests p JOIN repos r ON r.id = p.repo_id "
@@ -264,7 +261,7 @@ async def overview(
         f"""
         SELECT p.id, p.number, p.title, p.review_status, r.full_name
         FROM pull_requests p JOIN repos r ON r.id = p.repo_id
-        WHERE (p.id IN {in_list(service.queued_ids())} OR p.review_status = 'reviewing')
+        WHERE p.review_status IN ('queued', 'reviewing')
           AND r.project_id IN {scope}
         ORDER BY p.review_status = 'reviewing' DESC, p.id
         """
@@ -650,7 +647,7 @@ async def review_pr(request: Request, pr_id: int):
         raise HTTPException(409, "This PR is closed")
     if pr["review_status"] in ACTIVE_STATUSES:
         raise HTTPException(409, "A review is already queued or running")
-    service.request_review(pr_id)
+    _decide(service.request_review, pr_id)
     audit(user, "pr.review", project_id=project["id"], pr_id=pr_id)
     return {"ok": True}
 

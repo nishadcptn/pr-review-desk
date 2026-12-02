@@ -65,3 +65,8 @@
 
 - Task 09 merged through PR #29 at 7a64d3a9224c6853fec38ca71987a51ad2550f35. Nine of 23 items merged.
 - Task 10 adds opt-in contextual PR chat, private bounded history, and a provider interface for tool-free answers. 124 backend tests, Ruff, production build and four Chromium tests passed. Live provider credentials were not exercised.
+
+## Task 11 continuation
+
+- Task 10 merged through PR #30 at 4a5ee8a9d70748f920db73c141e6091cab1f2cda. Ten of 23 items merged.
+- Task 11 uses persisted review state and expiring SQLite leases, bounded retries and configurable worker concurrency. Local validation passed 127 backend tests, Ruff and import checks.

@@ -1,5 +1,6 @@
 """GitHub access through the gh CLI login and git already set up on this machine."""
 
+import fcntl
 import json
 import os
 import re
@@ -8,6 +9,7 @@ import subprocess
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterator
+from uuid import uuid4
 
 from . import config
 
@@ -215,15 +217,16 @@ def clone_path(full_name: str) -> Path:
 
 def ensure_clone(full_name: str) -> Path:
     path = clone_path(full_name)
-    if not (path / ".git").exists():
-        shutil.rmtree(path, ignore_errors=True)  # leftovers from an interrupted clone
-        config.REPOS_DIR.mkdir(parents=True, exist_ok=True)
-        # Blobless clone: full history, file contents fetched only when checked out.
-        git(
-            "clone", "--filter=blob:none", "--no-checkout",
-            f"https://github.com/{full_name}.git", str(path),
-            timeout=1800,
-        )
+    config.REPOS_DIR.mkdir(parents=True, exist_ok=True)
+    with path.with_name(f"{path.name}.clone.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if not (path / ".git").exists():
+            shutil.rmtree(path, ignore_errors=True)
+            # Blobless clone: fetch file contents only as required.
+            git(
+                "clone", "--filter=blob:none", "--no-checkout",
+                f"https://github.com/{full_name}.git", str(path), timeout=1800,
+            )
     return path
 
 
@@ -231,22 +234,28 @@ def ensure_clone(full_name: str) -> Path:
 def pr_worktree(full_name: str, number: int, base_ref: str) -> Iterator[tuple[Path, str]]:
     """Check out the PR head in a temporary worktree. Yields (path, head_sha)."""
     repo = ensure_clone(full_name)
-    git(
-        "fetch", "--no-tags", "--force", "origin",
-        f"+refs/pull/{number}/head:refs/prr/pr-{number}",
-        f"+refs/heads/{base_ref}:refs/prr/base-{number}",
-        cwd=repo,
-    )
-    head_sha = git("rev-parse", f"refs/prr/pr-{number}", cwd=repo).strip()
-
-    wt = config.WORKTREES_DIR / f"{_slug(full_name)}-{number}"
-    _remove_worktree(repo, wt)
+    run = uuid4().hex
+    head_ref = f"refs/prr/{run}/head"
+    base_snapshot = f"refs/prr/{run}/base"
+    wt = config.WORKTREES_DIR / f"{_slug(full_name)}-{number}-{run}"
     config.WORKTREES_DIR.mkdir(parents=True, exist_ok=True)
-    git("worktree", "add", "--detach", "--force", str(wt), head_sha, cwd=repo)
     try:
+        git(
+            "fetch", "--no-tags", "origin",
+            f"refs/pull/{number}/head:{head_ref}",
+            f"refs/heads/{base_ref}:{base_snapshot}",
+            cwd=repo,
+        )
+        head_sha = git("rev-parse", head_ref, cwd=repo).strip()
+        git("worktree", "add", "--detach", str(wt), head_sha, cwd=repo)
         yield wt, head_sha
     finally:
         _remove_worktree(repo, wt)
+        for ref in (head_ref, base_snapshot):
+            try:
+                git("update-ref", "-d", ref, cwd=repo)
+            except GitHubError:
+                pass
 
 
 def _remove_worktree(repo: Path, wt: Path) -> None:

@@ -98,6 +98,7 @@ GH_BIN = os.environ.get("PRR_GH_BIN") or shutil.which("gh") or "gh"
 GIT_BIN = os.environ.get("PRR_GIT_BIN") or shutil.which("git") or "git"
 CLAUDE_BIN = os.environ.get("PRR_CLAUDE_BIN") or shutil.which("claude") or "claude"
 
+REVIEW_WORKERS = int(os.environ.get("PRR_REVIEW_WORKERS", "1"))
 REVIEW_TIMEOUT_SECONDS = int(os.environ.get("PRR_REVIEW_TIMEOUT", "1200"))
 # Diffs longer than this are cut off in the prompt; Claude reads the rest from the checkout.
 MAX_DIFF_CHARS = 150_000
@@ -108,6 +109,8 @@ def problems() -> list[str]:
     from .review_providers import PROVIDERS
 
     errors = []
+    if not 1 <= REVIEW_WORKERS <= 8:
+        errors.append("PRR_REVIEW_WORKERS must be between 1 and 8")
     if REVIEW_PROVIDER not in PROVIDERS:
         errors.append(f"PRR_REVIEW_PROVIDER must be one of: {', '.join(sorted(PROVIDERS))}")
     if REVIEW_PROVIDER == "claude" and CLAUDE_AUTH not in ("login", "api_key", "auto"):
