@@ -6,8 +6,8 @@ Feature PRs target `release/roadmap-v1`; final release requires maintainer revie
 - [x] Concurrency-safe finding decisions — Merged
 - [x] Immutable commit snapshots — Merged
 - [x] Integrated diff viewer — Merged
-- [ ] Provider-neutral AI architecture — In Progress
-- [ ] Codex, Gemini and local adapters
+- [x] Provider-neutral AI architecture — Merged
+- [ ] Codex, Gemini and local adapters — In Progress
 - [ ] Frontend and E2E tests
 - [ ] Configurable review rules
 - [ ] Finding lifecycle and incremental reviews

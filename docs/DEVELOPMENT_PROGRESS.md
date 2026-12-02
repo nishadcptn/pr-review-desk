@@ -39,3 +39,9 @@
 
 - Task 04 merged through PR #24 at bcd8fd12ba795f98733384a866dd6c3b14c174b4. Four of 23 items merged.
 - Task 05 adds a provider contract and keeps Claude as the default. Local validation passed 112 backend tests and Ruff. Task 06 can extend the provider registry with independently configured adapters.
+
+## Task 06 continuation
+
+- Task 05 merged through PR #25 at df8f6cc3bde15ed1d4d54d8ca7f81cb3a515eaa3. Five of 23 items merged.
+- Task 06 adds opt-in Codex, Gemini and local Ollama adapters. Validate against mocked requests and response fixtures without sending repository data or incurring API charges.
+- Local validation passed 116 backend tests, Ruff, application import, and entrypoint shell syntax. Live provider authentication and model access were not exercised.

@@ -131,7 +131,11 @@ def run_review(cwd: Path, prompt: str, *, model: str = "", effort: str = "") -> 
 def _run_claude(cwd: Path, prompt: str, model: str, effort: str, *, use_api_key: bool) -> dict[str, Any]:
     # Control which credentials Claude Code uses: an ANTHROPIC_API_KEY in the environment
     # would otherwise take priority over its login.
-    env = {k: v for k, v in os.environ.items() if k not in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")}
+    excluded_keys = {
+        "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "PRR_ANTHROPIC_API_KEY",
+        "OPENAI_API_KEY", "PRR_OPENAI_API_KEY", "GEMINI_API_KEY", "PRR_GEMINI_API_KEY",
+    }
+    env = {k: v for k, v in os.environ.items() if k not in excluded_keys}
     if use_api_key:
         env["ANTHROPIC_API_KEY"] = config.ANTHROPIC_API_KEY
     cmd = [

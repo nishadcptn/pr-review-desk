@@ -167,3 +167,16 @@ The database upgrades itself on start. Everything is in the `pr-reviewer-data` v
 ## Without Docker
 
 Set the same variables in the environment and run `uv run pr-reviewer` as for a local install, with `gh`, `git` and Claude Code on the `PATH`. Keep `PRR_HOST=127.0.0.1` and put the reverse proxy in front.
+
+### Review provider selection
+
+Set `PRR_REVIEW_PROVIDER` on the server and restart it. Claude remains the default.
+
+| Value | Authentication and configuration |
+| --- | --- |
+| `claude` | Existing Claude Code login or Anthropic API key. |
+| `codex` | OpenAI Responses API and a key in `PRR_OPENAI_API_KEY` or `OPENAI_API_KEY`. The default model is `gpt-5.3-codex`. API access and model availability depend on the API account. A Codex or ChatGPT subscription by itself does not supply an API key. |
+| `gemini` | Gemini API key in `PRR_GEMINI_API_KEY` or `GEMINI_API_KEY`. The default model is `gemini-2.5-flash`. |
+| `ollama` | A locally installed Ollama model and server in the same network namespace. Set `PRR_PROVIDER_MODEL` to the model name and optionally set `PRR_OLLAMA_PORT` (default `11434`). Use a downloaded local model. |
+
+For Codex, Gemini, and Ollama, `PRR_PROVIDER_MODEL` overrides the adapter's default; a model selected in the dashboard or project takes precedence. Clear any previous Claude-specific model override when switching. These adapters receive the supplied PR metadata and bounded diff plus review instructions. They have no application tools or worktree access. Select a hosted adapter only if you are authorized to share that repository's code with its provider. In Docker, loopback is inside the container network namespace.

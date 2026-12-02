@@ -7,7 +7,7 @@
 set -e
 
 CLAUDE_HOME=/data/claude-code
-if [ -z "$PRR_CLAUDE_BIN" ] && ! command -v claude >/dev/null 2>&1; then
+if [ "${PRR_REVIEW_PROVIDER:-claude}" = claude ] && [ -z "$PRR_CLAUDE_BIN" ] && ! command -v claude >/dev/null 2>&1; then
   if [ ! -x "$CLAUDE_HOME/bin/claude" ]; then
     echo "Installing Claude Code ${CLAUDE_CODE_VERSION:-latest} into $CLAUDE_HOME (first start only)..."
     if ! npm_config_update_notifier=false npm install --global --prefix "$CLAUDE_HOME" --no-fund --no-audit --loglevel=error \
