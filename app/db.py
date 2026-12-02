@@ -293,6 +293,12 @@ def init() -> None:
                     if name == "last_viewed_at":
                         # Activity from before this feature existed doesn't count as new.
                         conn.execute(f"UPDATE {table} SET last_viewed_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')")
+        # Older databases can lack optional display columns.
+        columns = {row["name"] for row in conn.execute("PRAGMA table_info(pull_requests)")}
+        if {"repo_id", "state", "updated_at"} <= columns:
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_pr_inbox ON pull_requests(repo_id, state, updated_at, id)"
+            )
         conn.execute("CREATE INDEX IF NOT EXISTS idx_reviews_lease ON reviews(status, lease_until)")
         _migrate(conn)
 

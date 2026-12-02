@@ -1,0 +1,41 @@
+from app import db
+from tests.conftest import add_member, make_pr, make_project, make_user, sign_in
+
+
+def test_inbox_can_reach_rows_beyond_the_legacy_limit(client):
+    project = make_project("Team")
+    repo = make_pr(project)["repo_id"]
+    db.execute("UPDATE pull_requests SET updated_at = '2025-01-01' WHERE repo_id = ?", (repo,))
+    with db.tx() as conn:
+        conn.executemany(
+            "INSERT INTO pull_requests (repo_id, number, title, head_sha, updated_at) "
+            "VALUES (?, ?, ?, 'abc123', '2025-01-01')",
+            [(repo, n, f"Pull request {n}") for n in range(2, 511)],
+        )
+
+    legacy = client.get("/api/prs").json()
+    assert isinstance(legacy, list) and len(legacy) == 500
+    paged = client.get("/api/prs?page=51&page_size=10&sort=oldest").json()
+    assert len(paged["items"]) == 10 and not paged["has_next"]
+    assert [pr["number"] for pr in paged["items"]] == list(range(501, 511))
+
+
+def test_inbox_filters_and_author_facets_are_scoped(client, auth_on):
+    team = make_project("Team")
+    allowed = make_pr(team, "acme/allowed", 5)["pr_id"]
+    excluded = make_pr(make_project("Private"), "acme/private", 9)["pr_id"]
+    db.execute("UPDATE pull_requests SET title = 'Cut 100% runtime', author = 'alice' WHERE id = ?", (allowed,))
+    db.execute("UPDATE pull_requests SET title = 'Cut runtime', author = 'bob' WHERE id = ?", (excluded,))
+    user = make_user("reader@example.com")
+    add_member(user, team, "viewer")
+    sign_in(client, user)
+
+    response = client.get("/api/prs", params={
+        "page": 1, "q": "100%", "filter": "pending", "review_status": "done", "author": "ALICE",
+    })
+    assert response.status_code == 200
+    results = response.json()
+    assert [pr["id"] for pr in results["items"]] == [allowed]
+    assert results["authors"] == [{"author": "alice", "count": 1}]
+    assert client.get("/api/prs?page=1&q=acme/private").json()["items"] == []
+    assert client.get("/api/prs?page=0").status_code == 422

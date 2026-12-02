@@ -70,3 +70,8 @@
 
 - Task 10 merged through PR #30 at 4a5ee8a9d70748f920db73c141e6091cab1f2cda. Ten of 23 items merged.
 - Task 11 uses persisted review state and expiring SQLite leases, bounded retries and configurable worker concurrency. Local validation passed 127 backend tests, Ruff and import checks.
+
+## Task 12 continuation
+
+- Task 11 merged through PR #31 at d6c9d001fcbefe6a43865ab215790e9446bc54d7. Eleven of 23 items merged.
+- Task 12 adds backend pagination, repository/state/author/review filters, sorting and debounced search. Local validation passed 129 backend tests, Ruff, build and five Chromium tests.

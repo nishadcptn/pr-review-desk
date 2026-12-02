@@ -147,3 +147,41 @@ for (const [theme, width] of [["light", 1280], ["dark", 390]] as const) {
     await expect(dialog).toBeHidden();
   });
 }
+
+test("paginates the pull request inbox and resets the page when filters change", async ({ page }) => {
+  await page.route("**/api/**", async (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname === "/api/me") return route.fulfill({ json: {
+      auth_enabled: false, user: { id: 1, name: "Reviewer" },
+      service_github_user: "reviewer", projects: [project],
+    } });
+    if (url.pathname === "/api/status") return route.fulfill({ json: { gh_user: "reviewer", queued: 0 } });
+    if (url.pathname === "/api/repos") return route.fulfill({ json: [] });
+    if (url.pathname === "/api/prs") {
+      const current = Number(url.searchParams.get("page"));
+      const term = url.searchParams.get("q");
+      return route.fulfill({ json: {
+        page: current, has_next: current === 1 && !term, authors: [{ author: "contributor", count: 2 }],
+        items: [{
+          id: current, number: current, title: term ? "Matching result" : `Inbox item ${current}`,
+          full_name: "example/tool", state: "open", author: "contributor",
+          review_status: "done", approved_by: [], changes_requested_by: [],
+          new_activity: 0, new_review: 0, pending_high: 0, pending_medium: 0, pending_low: 0,
+        }],
+      } });
+    }
+    return route.fulfill({ status: 404, json: { detail: "Unexpected test route" } });
+  });
+  await page.goto("/pulls");
+  await expect(page.getByText("Inbox item 1")).toBeVisible();
+  await page.getByRole("button", { name: "Next", exact: true }).click();
+  await expect(page.getByText("Inbox item 2")).toBeVisible();
+  await expect(page).toHaveURL(/page=2/);
+  await page.getByRole("textbox", { name: "Search pull requests" }).fill("matching");
+  await expect(page.getByText("Matching result")).toBeVisible();
+  await expect(page).toHaveURL(/q=matching/);
+  await expect(page).not.toHaveURL(/page=2/);
+  await page.setViewportSize({ width: 390, height: 840 });
+  await page.emulateMedia({ colorScheme: "dark" });
+  await expect(page.getByRole("combobox", { name: "Sort pull requests" })).toBeVisible();
+});
