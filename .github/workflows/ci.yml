@@ -38,6 +38,25 @@ jobs:
       - name: Type-check and build
         run: npm run build
 
+  npm-package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - name: Versions match
+        run: |
+          v=$(node -p "require('./package.json').version")
+          grep -q "^version = \"$v\"" pyproject.toml || { echo "package.json ($v) and pyproject.toml versions differ"; exit 1; }
+      - name: Pack
+        run: npm pack
+      - name: The package has the dashboard and runs
+        run: |
+          tar tzf pr-review-desk-*.tgz | grep -q package/frontend/dist/index.html
+          npx -y ./pr-review-desk-*.tgz --version
+          npx -y ./pr-review-desk-*.tgz --help
+
   docker:
     runs-on: ubuntu-latest
     steps:

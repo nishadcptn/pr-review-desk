@@ -285,7 +285,7 @@ def test_project_with_repositories_cannot_be_deleted(client):
 
     assert response.status_code == 409
     assert db.row("SELECT project_id FROM repos WHERE id = ?", (repo_id,))["project_id"] == project_id
-    assert [p["id"] for p in client.get("/api/projects").json()] == [project_id]
+    assert project_id in [p["id"] for p in client.get("/api/projects").json()]
 
 
 @pytest.mark.parametrize(

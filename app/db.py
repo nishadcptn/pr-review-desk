@@ -268,13 +268,13 @@ def init() -> None:
 
 
 def _migrate(conn: sqlite3.Connection) -> None:
-    # Repositories from before projects existed go into a "Default" project.
-    if conn.execute("SELECT 1 FROM repos WHERE project_id IS NULL LIMIT 1").fetchone():
-        row = conn.execute("SELECT id FROM projects ORDER BY id LIMIT 1").fetchone()
-        project_id = row["id"] if row else conn.execute(
-            "INSERT INTO projects (name, created_at) VALUES ('Default', strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))"
-        ).lastrowid
-        conn.execute("UPDATE repos SET project_id = ? WHERE project_id IS NULL", (project_id,))
+    # There is always a project to add repositories to: a fresh install starts with "Default",
+    # and repositories from before projects existed go into it.
+    row = conn.execute("SELECT id FROM projects ORDER BY id LIMIT 1").fetchone()
+    project_id = row["id"] if row else conn.execute(
+        "INSERT INTO projects (name, created_at) VALUES ('Default', strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))"
+    ).lastrowid
+    conn.execute("UPDATE repos SET project_id = ? WHERE project_id IS NULL", (project_id,))
     # Keep the local user's "last opened" times from before they were tracked per user.
     conn.execute(
         "INSERT OR IGNORE INTO pr_views (user_id, pr_id, last_viewed_at) "

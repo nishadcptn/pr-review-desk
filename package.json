@@ -1,0 +1,32 @@
+{
+  "name": "pr-review-desk",
+  "version": "0.1.0",
+  "description": "Claude Code reviews your GitHub pull requests; you approve every comment before it's posted.",
+  "license": "MIT",
+  "author": "Nishad CP",
+  "homepage": "https://github.com/nishadcptn/pr-reviewer#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/nishadcptn/pr-reviewer.git"
+  },
+  "bugs": "https://github.com/nishadcptn/pr-reviewer/issues",
+  "keywords": ["github", "code-review", "pull-requests", "claude-code", "ai-code-review"],
+  "bin": {
+    "pr-review-desk": "bin/pr-review-desk.js"
+  },
+  "files": [
+    "bin/",
+    "app/**/*.py",
+    "frontend/dist/",
+    "pyproject.toml",
+    "uv.lock",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "prepack": "cd frontend && npm ci && npm run build"
+  }
+}

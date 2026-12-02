@@ -48,6 +48,7 @@ PRR_DATA_DIR=./data-dev PRR_PORT=8485 PRR_GH_BIN=/bin/false PRR_CLAUDE_BIN=/bin/
 | `app/db.py` | SQLite schema and helpers; new columns go in `ADDED_COLUMNS` so existing databases upgrade |
 | `frontend/src/` | React dashboard (Vite, Tailwind) |
 | `deploy/` | systemd user service and installer |
+| `bin/pr-review-desk.js`, `package.json` | The `npx pr-review-desk` command: checks gh, Claude Code and uv, then starts the server with uv |
 
 ## Pull requests
 
@@ -68,6 +69,14 @@ Some rules the project depends on. Pull requests that break them won't be merged
 - Endpoints that change state use POST, PUT, PATCH or DELETE, never GET, so they're covered by the `X-PR-Reviewer` check.
 - Every endpoint checks the caller's permission with `access.require(...)` (or scopes its query with `access.scope_ids(...)`), and actions that change something call `access.audit(...)`.
 - Database changes must work on existing databases (add columns through `ADDED_COLUMNS`).
+
+## Releasing
+
+1. Set the same version in `package.json` and `pyproject.toml`, and merge that to `main`.
+2. Tag it: `git tag v0.2.0 && git push origin v0.2.0`.
+3. The Release workflow publishes `pr-review-desk` to npm (it needs the `NPM_TOKEN` repository secret).
+
+To try the npm package before releasing: `npm pack`, then `npx ./pr-review-desk-<version>.tgz`.
 
 ## License
 

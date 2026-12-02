@@ -2,7 +2,7 @@
 
 A local service that watches your GitHub repositories and has [Claude Code](https://docs.anthropic.com/en/docs/claude-code) review every new pull request. **Nothing is posted automatically.** You read each finding in a dashboard, then **Accept & post**, **Edit** or **Decline** it. Accepted findings are posted as review comments under your own GitHub account.
 
-Run it directly on your own machine with the `gh` and `claude` logins you already have, in Docker, or [on a server for your team](docs/server.md) with sign-in, projects and roles. You don't install anything in the repositories you watch: no workflow, no webhook.
+Run it on your own machine with one command, `npx pr-review-desk`, using the `gh` and `claude` logins you already have. Or run it from a clone, in Docker, or [on a server for your team](docs/server.md) with sign-in, projects and roles. You don't install anything in the repositories you watch: no workflow, no webhook.
 
 > PR Reviewer is an independent project. It isn't affiliated with or endorsed by Anthropic or GitHub.
 
@@ -23,15 +23,36 @@ Run it directly on your own machine with the `gh` and `claude` logins you alread
 
 | | Sign-in | You need |
 | --- | --- | --- |
-| [**Directly on your machine**](#run-it-directly-on-your-machine) | Off | Python, uv, Node.js, `gh` and Claude Code |
+| [**With npx (quickest)**](#quick-start-with-npx) | Off | Node.js, uv, `gh` and Claude Code |
+| [**From a clone of this repository**](#run-it-directly-on-your-machine) | Off | Python, uv, Node.js, `gh` and Claude Code |
 | [**With Docker on your machine**](#run-it-with-docker-on-your-machine) | Off or on | Docker, a GitHub token and a Claude login |
 | [**On a server for a team**](docs/server.md) | On | Docker, a domain with HTTPS, and a sign-in provider |
 
-All three use the same settings ([Configuration](#configuration)) and keep everything in one data folder.
+All of them use the same settings ([Configuration](#configuration)) and keep everything in one data folder.
+
+## Quick start with npx
+
+If you already use `gh` and Claude Code, this is all you need:
+
+```sh
+npx pr-review-desk
+```
+
+It checks that `gh` and Claude Code are logged in, starts the dashboard at http://127.0.0.1:8484 and opens it in your browser. Add a repository on the **Repositories** page. Press Ctrl+C to stop it.
+
+The first run takes a minute: [uv](https://docs.astral.sh/uv/) installs the right Python version and the server's packages. If you don't have uv, install it first with `curl -LsSf https://astral.sh/uv/install.sh | sh` (or `brew install uv`).
+
+```sh
+npx pr-review-desk doctor          # check that gh, Claude Code and uv are ready
+npx pr-review-desk --port 9000     # use another port
+npx pr-review-desk --no-open       # don't open the browser
+```
+
+Your data is kept in `~/.local/share/pr-review-desk` (`~/Library/Application Support/pr-review-desk` on macOS), so it survives updates; `--data-dir` picks another folder. Every [environment variable](#configuration) works too, for example `PRR_CLAUDE_AUTH=auto npx pr-review-desk`.
 
 ## Run it directly on your machine
 
-Requirements:
+This is the way to go if you want to change the code, or run it as a background service that starts when you log in. Requirements:
 
 - Linux. It is developed and used on Linux; macOS should work when run in a terminal but is untested. The background-service installer needs systemd.
 - Python 3.11+ and [uv](https://docs.astral.sh/uv/)
