@@ -5,6 +5,7 @@ import hashlib
 import json
 import logging
 import re
+from dataclasses import dataclass
 from datetime import datetime, timezone
 
 from . import db, github, reviewer
@@ -97,12 +98,17 @@ class Service:
                 pass
 
     def poll_all(self) -> list[int]:
-        """Sync every enabled repo with GitHub. Returns PR ids that need a review."""
-        review_drafts = db.get_settings()["review_drafts"]
+        """Sync every enabled repo in an active project with GitHub. Returns PR ids that need a review."""
+        settings = db.get_settings()
         to_review: list[int] = []
-        for repo in db.rows("SELECT * FROM repos WHERE enabled = 1"):
+        repos = db.rows(
+            "SELECT r.*, p.auto_review, COALESCE(p.review_drafts, ?) AS review_drafts "
+            "FROM repos r JOIN projects p ON p.id = r.project_id WHERE r.enabled = 1 AND p.paused = 0",
+            (int(settings["review_drafts"]),),
+        )
+        for repo in repos:
             try:
-                to_review += self._poll_repo(repo, review_drafts)
+                to_review += self._poll_repo(repo, bool(repo["review_drafts"]), bool(repo["auto_review"]))
                 db.execute(
                     "UPDATE repos SET last_polled_at = ?, last_error = NULL, initial_scan_done = 1 WHERE id = ?",
                     (now(), repo["id"]),
@@ -116,7 +122,7 @@ class Service:
         self.last_poll_at = now()
         return to_review
 
-    def _poll_repo(self, repo: dict, review_drafts: bool) -> list[int]:
+    def _poll_repo(self, repo: dict, review_drafts: bool, auto_review: bool) -> list[int]:
         prs = github.list_open_prs(repo["full_name"])
         first_scan = not repo["initial_scan_done"]
         to_review: list[int] = []
@@ -135,7 +141,7 @@ class Service:
                     "created_at": p["created_at"],
                     "updated_at": p["updated_at"],
                 }
-                wants_review = review_drafts or not fields["is_draft"]
+                wants_review = auto_review and (review_drafts or not fields["is_draft"])
                 existing = conn.execute(
                     "SELECT * FROM pull_requests WHERE repo_id = ? AND number = ?",
                     (repo["id"], p["number"]),
@@ -253,7 +259,9 @@ class Service:
 
     def review_pr(self, pr_id: int) -> None:
         pr = db.row(
-            "SELECT p.*, r.full_name FROM pull_requests p JOIN repos r ON r.id = p.repo_id WHERE p.id = ?",
+            "SELECT p.*, r.full_name, j.model AS project_model, j.effort AS project_effort "
+            "FROM pull_requests p JOIN repos r ON r.id = p.repo_id JOIN projects j ON j.id = r.project_id "
+            "WHERE p.id = ?",
             (pr_id,),
         )
         if not pr or pr["review_status"] != "queued":
@@ -267,6 +275,8 @@ class Service:
             (pr_id, pr["head_sha"], now()),
         )
         settings = db.get_settings()
+        model = pr["project_model"] if pr["project_model"] is not None else settings["model"]
+        effort = pr["project_effort"] if pr["project_effort"] is not None else settings["effort"]
 
         try:
             live = github.get_pr(full_name, number)
@@ -281,15 +291,16 @@ class Service:
                     diff = github.local_diff(full_name, number)
                 lines = github.commentable_lines(diff)
                 prompt = reviewer.build_prompt(full_name, live, diff, github.changed_files(diff))
-                result = reviewer.run_review(
-                    worktree, prompt, model=settings["model"], effort=settings["effort"]
-                )
+                result = reviewer.run_review(worktree, prompt, model=model, effort=effort)
 
             stored = self._store_findings(pr_id, review_id, head_sha, result["findings"], lines)
             db.execute(
                 "UPDATE reviews SET status = 'done', head_sha = ?, summary = ?, finding_count = ?, "
-                "cost_usd = ?, duration_ms = ?, finished_at = ? WHERE id = ?",
-                (head_sha, result["summary"], stored, result["cost_usd"], result["duration_ms"], now(), review_id),
+                "cost_usd = ?, duration_ms = ?, claude_auth = ?, finished_at = ? WHERE id = ?",
+                (
+                    head_sha, result["summary"], stored, result["cost_usd"], result["duration_ms"],
+                    result["claude_auth"], now(), review_id,
+                ),
             )
             db.execute(
                 "UPDATE pull_requests SET review_status = 'done', reviewed_sha = ?, head_sha = ? WHERE id = ?",
@@ -426,7 +437,24 @@ class DecisionError(Exception):
     pass
 
 
-def accept_finding(finding_id: int, body: str | None) -> dict:
+@dataclass
+class Poster:
+    """Who a comment or approval is posted as."""
+
+    token: str | None = None         # the person's own GitHub token; None posts from the service's account
+    login: str | None = None         # the GitHub account it appears under, when known
+    on_behalf_of: str | None = None  # credited in the text when posting from the service's account
+    decided_by: str | None = None    # recorded in the dashboard
+
+
+def _credit(text: str, poster: Poster) -> str:
+    if poster.token or not poster.on_behalf_of:
+        return text
+    return f"{text}\n\n<sub>Posted by {poster.on_behalf_of} with PR Reviewer</sub>"
+
+
+def accept_finding(finding_id: int, body: str | None, poster: Poster | None = None) -> dict:
+    poster = poster or Poster()
     f = db.row(FINDING_WITH_PR, (finding_id,))
     if not f:
         raise DecisionError("Finding not found")
@@ -434,30 +462,33 @@ def accept_finding(finding_id: int, body: str | None) -> dict:
         raise DecisionError(f"This finding is already {f['status']}")
 
     text = (body or "").strip() or compose_comment(f)
+    sent = _credit(text, poster)
     try:
         url = None
         if f["in_diff"]:
             try:
                 url = github.post_inline_comment(
-                    f["full_name"], f["number"], f["head_sha"], f["path"], f["line"], text
+                    f["full_name"], f["number"], f["head_sha"], f["path"], f["line"], sent, token=poster.token
                 )
             except github.GitHubError as e:
                 log.info("Inline comment rejected (%s); posting as a PR comment instead", e)
         if url is None:
-            url = github.post_general_comment(f["full_name"], f["number"], _with_location(f, text))
+            url = github.post_general_comment(f["full_name"], f["number"], _with_location(f, sent), token=poster.token)
     except github.GitHubError as e:
         db.execute("UPDATE findings SET error = ? WHERE id = ?", (str(e), finding_id))
-        raise DecisionError(f"GitHub rejected the comment: {e}")
+        who = f"your GitHub account ({poster.login})" if poster.token else "GitHub"
+        raise DecisionError(f"{who} rejected the comment: {e}")
 
     db.execute(
-        "UPDATE findings SET status = 'posted', posted_body = ?, comment_url = ?, error = NULL, decided_at = ? "
-        "WHERE id = ?",
-        (text, url, now(), finding_id),
+        "UPDATE findings SET status = 'posted', posted_body = ?, comment_url = ?, error = NULL, decided_at = ?, "
+        "decided_by = ?, posted_as = ? WHERE id = ?",
+        (text, url, now(), poster.decided_by, poster.login, finding_id),
     )
     return db.row("SELECT * FROM findings WHERE id = ?", (finding_id,))
 
 
-def approve_pr(pr_id: int, body: str) -> dict:
+def approve_pr(pr_id: int, body: str, poster: Poster | None = None) -> dict:
+    poster = poster or Poster()
     pr = db.row(
         "SELECT p.*, r.full_name FROM pull_requests p JOIN repos r ON r.id = p.repo_id WHERE p.id = ?",
         (pr_id,),
@@ -467,9 +498,12 @@ def approve_pr(pr_id: int, body: str) -> dict:
     if pr["state"] != "open":
         raise DecisionError("This pull request is closed")
     try:
-        url = github.approve_pr(pr["full_name"], pr["number"], pr["head_sha"], body.strip())
+        url = github.approve_pr(
+            pr["full_name"], pr["number"], pr["head_sha"], _credit(body.strip(), poster).strip(), token=poster.token
+        )
     except github.GitHubError as e:
-        raise DecisionError(f"GitHub rejected the approval: {e}")
+        who = f"your GitHub account ({poster.login})" if poster.token else "GitHub"
+        raise DecisionError(f"{who} rejected the approval: {e}")
     # Fetch the PR's reviews again on the next poll so the approval shows up.
     db.execute("UPDATE pull_requests SET activity_synced_at = NULL WHERE id = ?", (pr_id,))
     return {"url": url}
@@ -484,20 +518,27 @@ def _with_location(f: dict, text: str) -> str:
     return f"[`{label}`]({link})\n\n{text}"
 
 
-def decline_finding(finding_id: int) -> dict:
-    return _set_status(finding_id, "declined", allowed_from=("pending",))
+def decline_finding(finding_id: int, decided_by: str | None = None) -> dict:
+    return _set_status(finding_id, "declined", allowed_from=("pending",), decided_by=decided_by)
 
 
 def restore_finding(finding_id: int) -> dict:
     return _set_status(finding_id, "pending", allowed_from=("declined",))
 
 
-def _set_status(finding_id: int, status: str, allowed_from: tuple[str, ...]) -> dict:
+def _set_status(finding_id: int, status: str, allowed_from: tuple[str, ...], decided_by: str | None = None) -> dict:
     f = db.row("SELECT * FROM findings WHERE id = ?", (finding_id,))
     if not f:
         raise DecisionError("Finding not found")
     if f["status"] not in allowed_from:
         raise DecisionError(f"This finding is already {f['status']}")
     decided_at = now() if status != "pending" else None
-    db.execute("UPDATE findings SET status = ?, decided_at = ? WHERE id = ?", (status, decided_at, finding_id))
+    db.execute(
+        "UPDATE findings SET status = ?, decided_at = ?, decided_by = ? WHERE id = ?",
+        (status, decided_at, decided_by if status != "pending" else None, finding_id),
+    )
     return db.row("SELECT * FROM findings WHERE id = ?", (finding_id,))
+
+
+# The one running instance, shared by the API modules.
+service = Service()

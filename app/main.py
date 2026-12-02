@@ -14,17 +14,22 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import config, db, github
+from . import access, auth, config, db, github, manage
+from .access import LOCAL_USER, User, audit, in_list, load_user, project_of, require, scope_ids
 from .service import (
-    ACTIVE_STATUSES, DecisionError, Service, accept_finding, approve_pr, compose_comment, decline_finding,
-    now, restore_finding,
+    ACTIVE_STATUSES, DecisionError, Poster, accept_finding, approve_pr, compose_comment, decline_finding,
+    now, restore_finding, service,
 )
 
-service = Service()
+log = logging.getLogger("pr_reviewer")
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    for problem in config.problems():
+        log.error("Configuration: %s", problem)
+    if config.problems():
+        raise SystemExit(1)
     db.init()
     await service.start()
     yield
@@ -33,12 +38,28 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="PR Reviewer", lifespan=lifespan)
 
-# The dashboard has no login, so it must not be usable from other web pages:
+# The dashboard must not be usable from other web pages:
 # - Only answer requests addressed to an allowed host name (blocks DNS rebinding).
 # - Require a custom header on every request that changes something. Browsers won't let
 #   another site add it to a cross-site request, so a page you visit can't make them.
 WRITE_HEADER = "x-pr-reviewer"
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
+# API paths that work without signing in.
+PUBLIC_API = ("/api/auth/",)
+
+
+@app.middleware("http")
+async def authenticate(request: Request, call_next):
+    path = request.url.path
+    if path.startswith("/api/"):
+        if not config.AUTH_ENABLED:
+            request.state.user = LOCAL_USER
+        else:
+            user_id = auth.session_user_id(request)
+            request.state.user = load_user(user_id) if user_id else None
+            if request.state.user is None and not path.startswith(PUBLIC_API):
+                return JSONResponse({"detail": "Sign in required"}, status_code=401)
+    return await call_next(request)
 
 
 @app.middleware("http")
@@ -53,6 +74,13 @@ async def require_write_header(request: Request, call_next):
 
 
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=config.ALLOWED_HOSTS)
+app.include_router(auth.router)
+app.include_router(manage.router)
+
+
+def current(request: Request) -> User:
+    return request.state.user
+
 
 SEVERITY_ORDER = "CASE f.severity WHEN 'high' THEN 0 WHEN 'medium' THEN 1 ELSE 2 END"
 
@@ -64,21 +92,32 @@ PENDING_COUNTS = """
     COALESCE(SUM(f.status = 'declined'), 0)                          AS declined_count
 """
 
-
-# Activity by other people (not bots) that arrived after you last opened the PR.
-UNSEEN_ACTIVITY = """
-    (SELECT COUNT(*) FROM pr_activity a
-      WHERE a.pr_id = p.id AND a.is_mine = 0 AND a.is_bot = 0
-        AND a.created_at > COALESCE(p.last_viewed_at, ''))
+# When the current user last opened PR p. Someone who never opened it sees activity as new
+# from when the PR was first seen or they joined, whichever is later.
+# Uses the :uid, :since and :me parameters from _viewer().
+SEEN = """
+    COALESCE(
+        (SELECT pv.last_viewed_at FROM pr_views pv WHERE pv.pr_id = p.id AND pv.user_id = :uid),
+        MAX(COALESCE(p.last_viewed_at, ''), :since)
+    )
 """
 
+# Activity by other people (not bots, not this service's account, not you) since you last opened the PR.
+UNSEEN_ACTIVITY = f"""
+    (SELECT COUNT(*) FROM pr_activity a
+      WHERE a.pr_id = p.id AND a.is_mine = 0 AND a.is_bot = 0 AND lower(a.author) != :me
+        AND a.created_at > {SEEN})
+"""
 
 # A finished review of the PR that you haven't seen yet: it completed after you last opened the PR.
-NEW_REVIEW = """
+NEW_REVIEW = f"""
     EXISTS (SELECT 1 FROM reviews v
-             WHERE v.pr_id = p.id AND v.status != 'running'
-               AND v.finished_at > COALESCE(p.last_viewed_at, ''))
+             WHERE v.pr_id = p.id AND v.status != 'running' AND v.finished_at > {SEEN})
 """
+
+
+def _viewer(user: User) -> dict:
+    return {"uid": user.id, "since": user.created_at or "", "me": (user.github_login or "").lower()}
 
 
 def _pr_out(pr: dict) -> dict:
@@ -87,51 +126,122 @@ def _pr_out(pr: dict) -> dict:
     return pr
 
 
-# ---------------------------------------------------------------- status
+def _decide(fn, *args):
+    try:
+        return fn(*args)
+    except DecisionError as e:
+        raise HTTPException(409, str(e))
+
+
+def _poster(user: User, project: dict, *, approval: bool = False) -> Poster:
+    """Post as the user's own GitHub account when connected, otherwise from the service's account."""
+    if not config.AUTH_ENABLED:
+        return Poster(login=service.gh_user)
+    token = auth.github_token(user.id) if user.can_post_as_self else None
+    if approval and project["require_own_github"] and not token:
+        raise HTTPException(
+            403, f"{project['name']} needs approvals from your own GitHub account. Connect GitHub on your Account page."
+        )
+    if token:
+        return Poster(token=token, login=user.github_login, decided_by=user.label)
+    return Poster(login=service.gh_user, on_behalf_of=user.label, decided_by=user.label)
+
+
+# ---------------------------------------------------------------- you and the service
+
+@app.get("/api/me")
+async def me(request: Request):
+    user = current(request)
+    projects = access.visible_projects(user)
+    return {
+        "auth_enabled": config.AUTH_ENABLED,
+        "user": {
+            "id": user.id,
+            "email": user.email,
+            "name": user.label,
+            "avatar_url": user.avatar_url,
+            "is_admin": user.is_admin,
+            "github_login": user.github_login,
+            "can_post_as_self": user.can_post_as_self,
+        },
+        "projects": [
+            {"id": p["id"], "name": p["name"], "paused": p["paused"], "role": access.role_in(user, p),
+             "permissions": access.permissions(user, p)}
+            for p in projects
+        ],
+        "github_connect": config.AUTH_ENABLED and bool(config.GITHUB_CLIENT_ID),
+        "service_github_user": service.gh_user,
+    }
+
 
 @app.get("/api/status")
-async def status():
-    current = None
+async def status(request: Request, project_id: int | None = None):
+    user = current(request)
+    ids = scope_ids(user, project_id)
+    current_review = None
     if service.current_pr_id:
-        current = db.row(
-            "SELECT p.id, p.number, p.title, r.full_name FROM pull_requests p "
-            "JOIN repos r ON r.id = p.repo_id WHERE p.id = ?",
+        current_review = db.row(
+            f"SELECT p.id, p.number, p.title, r.full_name FROM pull_requests p "
+            f"JOIN repos r ON r.id = p.repo_id WHERE p.id = ? AND r.project_id IN {in_list(ids)}",
             (service.current_pr_id,),
         )
+    queued = service.queued_ids()
     return {
         "gh_user": service.gh_user,
         "gh_error": service.gh_error,
-        "claude_bin": config.CLAUDE_BIN,
-        "data_dir": str(config.DATA_DIR),
+        "claude_bin": config.CLAUDE_BIN if user.is_admin else None,
+        "claude_auth": config.CLAUDE_AUTH,
+        "data_dir": str(config.DATA_DIR) if user.is_admin else None,
         "last_poll_at": service.last_poll_at,
         "polling": service.polling,
-        "current_review": current,
-        "queued": len(service.queued_ids()),
+        "current_review": current_review,
+        "queued": db.row(
+            f"SELECT COUNT(*) AS n FROM pull_requests p JOIN repos r ON r.id = p.repo_id "
+            f"WHERE p.id IN {in_list(queued)} AND r.project_id IN {in_list(ids)}"
+        )["n"],
         "prs_with_new_activity": db.row(
-            f"SELECT COUNT(*) AS n FROM pull_requests p WHERE {UNSEEN_ACTIVITY} > 0"
+            f"SELECT COUNT(*) AS n FROM pull_requests p JOIN repos r ON r.id = p.repo_id "
+            f"WHERE r.project_id IN {in_list(ids)} AND {UNSEEN_ACTIVITY} > 0",
+            _viewer(user),
         )["n"],
     }
 
 
 @app.post("/api/poll")
-async def poll_now():
+async def poll_now(request: Request):
+    user = current(request)
+    if not any("triage" in access.permissions(user, p) for p in access.visible_projects(user)):
+        raise HTTPException(403, "You don't have permission to start a check")
     service.poll_now.set()
     return {"ok": True}
 
 
 @app.get("/api/overview")
-async def overview(attention_limit: int = 10, reviews_limit: int = 8, activity_limit: int = 12, days: int = 14):
+async def overview(
+    request: Request,
+    project_id: int | None = None,
+    attention_limit: int = 10,
+    reviews_limit: int = 8,
+    activity_limit: int = 12,
+    days: int = 14,
+):
+    user = current(request)
+    scope = in_list(scope_ids(user, project_id))
     attention_limit, reviews_limit, activity_limit = (
         max(1, min(n, 200)) for n in (attention_limit, reviews_limit, activity_limit)
     )
     days = max(7, min(days, 90))
+    viewer = _viewer(user)
+
     totals = db.row(
         f"""
         SELECT
-            (SELECT COUNT(*) FROM repos WHERE enabled = 1)              AS repos,
-            (SELECT COUNT(*) FROM pull_requests WHERE state = 'open')   AS open_prs,
+            (SELECT COUNT(*) FROM repos WHERE enabled = 1 AND project_id IN {scope})          AS repos,
+            (SELECT COUNT(*) FROM pull_requests p JOIN repos r ON r.id = p.repo_id
+              WHERE p.state = 'open' AND r.project_id IN {scope})                              AS open_prs,
             {PENDING_COUNTS}
-        FROM findings f
+        FROM findings f JOIN pull_requests p ON p.id = f.pr_id JOIN repos r ON r.id = p.repo_id
+        WHERE r.project_id IN {scope}
         """
     )
     attention = db.rows(
@@ -141,52 +251,53 @@ async def overview(attention_limit: int = 10, reviews_limit: int = 8, activity_l
         FROM pull_requests p
         JOIN repos r ON r.id = p.repo_id
         JOIN findings f ON f.pr_id = p.id
+        WHERE r.project_id IN {scope}
         GROUP BY p.id
         HAVING SUM(f.status = 'pending') > 0
         ORDER BY pending_high DESC, pending_medium DESC, p.updated_at DESC
-        LIMIT ?
+        LIMIT :limit
         """,
-        (attention_limit + 1,),
+        {**viewer, "limit": attention_limit + 1},
     )
-    queued_ids = service.queued_ids()
     queue = db.rows(
         f"""
         SELECT p.id, p.number, p.title, p.review_status, r.full_name
         FROM pull_requests p JOIN repos r ON r.id = p.repo_id
-        WHERE p.id IN ({",".join("?" * len(queued_ids)) or "NULL"}) OR p.review_status = 'reviewing'
+        WHERE (p.id IN {in_list(service.queued_ids())} OR p.review_status = 'reviewing')
+          AND r.project_id IN {scope}
         ORDER BY p.review_status = 'reviewing' DESC, p.id
-        """,
-        tuple(queued_ids),
+        """
     )
     recent = db.rows(
-        """
+        f"""
         SELECT v.id, v.status, v.error, v.finding_count, v.cost_usd, v.duration_ms, v.started_at,
-               v.finished_at, p.id AS pr_id, p.number, p.title, p.author, r.full_name,
-               v.finished_at > COALESCE(p.last_viewed_at, '') AS is_new
+               v.finished_at, v.claude_auth, p.id AS pr_id, p.number, p.title, p.author, r.full_name,
+               v.finished_at > {SEEN} AS is_new
         FROM reviews v
         JOIN pull_requests p ON p.id = v.pr_id
         JOIN repos r ON r.id = p.repo_id
-        WHERE v.status != 'running'
-        ORDER BY v.id DESC LIMIT ?
+        WHERE v.status != 'running' AND r.project_id IN {scope}
+        ORDER BY v.id DESC LIMIT :limit
         """,
-        (reviews_limit + 1,),
+        {**viewer, "limit": reviews_limit + 1},
     )
     spend = db.row(
-        "SELECT COALESCE(SUM(cost_usd), 0) AS cost_7d, COUNT(*) AS reviews_7d FROM reviews "
-        "WHERE started_at >= datetime('now', '-7 days')"
+        f"SELECT COALESCE(SUM(v.cost_usd), 0) AS cost_7d, COUNT(*) AS reviews_7d FROM reviews v "
+        f"JOIN pull_requests p ON p.id = v.pr_id JOIN repos r ON r.id = p.repo_id "
+        f"WHERE v.started_at >= strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-7 days') AND r.project_id IN {scope}"
     )
     activity = db.rows(
-        """
+        f"""
         SELECT a.id, a.kind, a.author, a.is_bot, a.state, a.body, a.path, a.line, a.url, a.reply_to_mine,
-               a.created_at, a.created_at > COALESCE(p.last_viewed_at, '') AS is_new,
+               a.created_at, a.created_at > {SEEN} AS is_new,
                p.id AS pr_id, p.number, p.title, r.full_name
         FROM pr_activity a
         JOIN pull_requests p ON p.id = a.pr_id
         JOIN repos r ON r.id = p.repo_id
-        WHERE a.is_mine = 0 AND a.is_bot = 0
-        ORDER BY a.created_at DESC LIMIT ?
+        WHERE a.is_mine = 0 AND a.is_bot = 0 AND lower(a.author) != :me AND r.project_id IN {scope}
+        ORDER BY a.created_at DESC LIMIT :limit
         """,
-        (activity_limit + 1,),
+        {**viewer, "limit": activity_limit + 1},
     )
     return {
         "totals": {**totals, **spend},
@@ -200,22 +311,23 @@ async def overview(attention_limit: int = 10, reviews_limit: int = 8, activity_l
             "reviews": len(recent) > reviews_limit,
             "activity": len(activity) > activity_limit,
         },
-        "charts": _overview_charts(days),
+        "charts": _overview_charts(days, scope),
     }
 
 
-def _overview_charts(days: int) -> dict:
+def _overview_charts(days: int, scope: str) -> dict:
     since = f"-{days - 1} days"
     by_day = {
         r["day"]: r
         for r in db.rows(
-            """
+            f"""
             SELECT substr(v.started_at, 1, 10) AS day, COUNT(*) AS reviews,
                    COALESCE(SUM(v.status = 'failed'), 0) AS failed,
                    COALESCE(SUM(v.finding_count), 0) AS findings,
                    COALESCE(SUM(v.cost_usd), 0) AS cost
             FROM reviews v
-            WHERE substr(v.started_at, 1, 10) >= date('now', ?)
+            JOIN pull_requests p ON p.id = v.pr_id JOIN repos r ON r.id = p.repo_id
+            WHERE substr(v.started_at, 1, 10) >= date('now', ?) AND r.project_id IN {scope}
             GROUP BY day
             """,
             (since,),
@@ -231,17 +343,19 @@ def _overview_charts(days: int) -> dict:
         for d in dates
     ]
     severity = db.rows(
-        "SELECT severity, COUNT(*) AS n FROM findings WHERE status != 'outdated' GROUP BY severity"
+        f"SELECT f.severity, COUNT(*) AS n FROM findings f JOIN pull_requests p ON p.id = f.pr_id "
+        f"JOIN repos r ON r.id = p.repo_id WHERE f.status != 'outdated' AND r.project_id IN {scope} "
+        f"GROUP BY f.severity"
     )
     by_repo = db.rows(
-        """
+        f"""
         SELECT r.id, r.full_name,
             (SELECT COUNT(*) FROM pull_requests p WHERE p.repo_id = r.id AND p.state = 'open') AS open_prs,
             (SELECT COUNT(*) FROM findings f JOIN pull_requests p ON p.id = f.pr_id
               WHERE p.repo_id = r.id AND f.status = 'pending') AS pending,
             (SELECT COUNT(*) FROM findings f JOIN pull_requests p ON p.id = f.pr_id
               WHERE p.repo_id = r.id AND f.status = 'posted') AS posted
-        FROM repos r WHERE r.enabled = 1
+        FROM repos r WHERE r.enabled = 1 AND r.project_id IN {scope}
         ORDER BY pending DESC, open_prs DESC, r.full_name COLLATE NOCASE
         LIMIT 8
         """
@@ -257,114 +371,151 @@ def _overview_charts(days: int) -> dict:
 
 class AddRepo(BaseModel):
     repo: str
+    project_id: int | None = None
     review_existing: bool = False
 
 
 class UpdateRepo(BaseModel):
-    enabled: bool
+    enabled: bool | None = None
+    project_id: int | None = None
 
 
 @app.get("/api/repos")
-async def list_repos():
+async def list_repos(request: Request, project_id: int | None = None):
+    scope = in_list(scope_ids(current(request), project_id))
     return db.rows(
-        """
-        SELECT r.*,
+        f"""
+        SELECT r.*, j.name AS project_name,
             (SELECT COUNT(*) FROM pull_requests p WHERE p.repo_id = r.id AND p.state = 'open') AS open_prs,
             (SELECT COUNT(*) FROM findings f JOIN pull_requests p ON p.id = f.pr_id
               WHERE p.repo_id = r.id AND f.status = 'pending') AS pending_findings,
             (SELECT COUNT(*) FROM findings f JOIN pull_requests p ON p.id = f.pr_id
               WHERE p.repo_id = r.id AND f.status = 'posted') AS posted_findings
-        FROM repos r ORDER BY r.full_name COLLATE NOCASE
+        FROM repos r JOIN projects j ON j.id = r.project_id
+        WHERE r.project_id IN {scope}
+        ORDER BY r.full_name COLLATE NOCASE
         """
     )
 
 
 @app.post("/api/repos", status_code=201)
-async def add_repo(body: AddRepo):
+async def add_repo(request: Request, body: AddRepo):
+    user = current(request)
+    project_id = body.project_id
+    if project_id is None:
+        first = db.row("SELECT id FROM projects ORDER BY id LIMIT 1")
+        if not first:
+            raise HTTPException(400, "Create a project first")
+        project_id = first["id"]
+    require(user, project_id, "manage")
     name = github.normalize_repo(body.repo)
     if not name:
         raise HTTPException(400, "Use the form owner/repo or a github.com URL")
     try:
         info = await asyncio.to_thread(github.get_repo, name)
     except github.GitHubError as e:
-        raise HTTPException(400, f"Can't access {name} with your gh login: {e}")
+        raise HTTPException(400, f"The service's GitHub account can't access {name}: {e}")
+    existing = db.row(
+        "SELECT j.name FROM repos r JOIN projects j ON j.id = r.project_id WHERE r.full_name = ?",
+        (info["full_name"],),
+    )
+    if existing:
+        raise HTTPException(409, f"{info['full_name']} is already in the {existing['name']} project")
     try:
         repo_id = db.execute(
-            "INSERT INTO repos (full_name, review_existing, added_at) VALUES (?, ?, ?)",
-            (info["full_name"], int(body.review_existing), now()),
+            "INSERT INTO repos (full_name, project_id, review_existing, added_at) VALUES (?, ?, ?, ?)",
+            (info["full_name"], project_id, int(body.review_existing), now()),
         )
     except sqlite3.IntegrityError:
         raise HTTPException(409, f"{info['full_name']} is already being watched")
+    audit(user, "repo.add", project_id=project_id, detail={"repo": info["full_name"]})
     service.poll_now.set()
     return db.row("SELECT * FROM repos WHERE id = ?", (repo_id,))
 
 
 @app.patch("/api/repos/{repo_id}")
-async def update_repo(repo_id: int, body: UpdateRepo):
-    db.execute("UPDATE repos SET enabled = ? WHERE id = ?", (int(body.enabled), repo_id))
-    repo = db.row("SELECT * FROM repos WHERE id = ?", (repo_id,))
-    if not repo:
-        raise HTTPException(404, "Repository not found")
-    if body.enabled:
-        service.poll_now.set()
-    return repo
+async def update_repo(request: Request, repo_id: int, body: UpdateRepo):
+    user = current(request)
+    project_id = project_of("repo", repo_id)
+    require(user, project_id, "manage")
+    if body.project_id is not None and body.project_id != project_id:
+        require(user, body.project_id, "manage")
+        db.execute("UPDATE repos SET project_id = ? WHERE id = ?", (body.project_id, repo_id))
+        audit(user, "repo.move", project_id=body.project_id, detail={"repo_id": repo_id, "from": project_id})
+    if body.enabled is not None:
+        db.execute("UPDATE repos SET enabled = ? WHERE id = ?", (int(body.enabled), repo_id))
+        audit(user, "repo.enable" if body.enabled else "repo.pause", project_id=project_id,
+              detail={"repo_id": repo_id})
+        if body.enabled:
+            service.poll_now.set()
+    return db.row("SELECT * FROM repos WHERE id = ?", (repo_id,))
 
 
 @app.delete("/api/repos/{repo_id}", status_code=204)
-async def delete_repo(repo_id: int):
+async def delete_repo(request: Request, repo_id: int):
+    user = current(request)
+    project_id = project_of("repo", repo_id)
+    require(user, project_id, "manage")
     repo = db.row("SELECT * FROM repos WHERE id = ?", (repo_id,))
-    if not repo:
-        raise HTTPException(404, "Repository not found")
     active = db.row(
         "SELECT 1 FROM pull_requests WHERE repo_id = ? AND review_status = 'reviewing'", (repo_id,)
     )
     if active:
         raise HTTPException(409, "A review is running for this repository; try again when it finishes")
     db.execute("DELETE FROM repos WHERE id = ?", (repo_id,))
+    audit(user, "repo.remove", project_id=project_id, detail={"repo": repo["full_name"]})
     await asyncio.to_thread(shutil.rmtree, github.clone_path(repo["full_name"]), True)
 
 
 # ---------------------------------------------------------------- pull requests
 
 @app.get("/api/prs")
-async def list_prs(repo_id: int | None = None, state: Literal["open", "closed", "all"] = "open"):
-    where, params = [], []
+async def list_prs(
+    request: Request,
+    project_id: int | None = None,
+    repo_id: int | None = None,
+    state: Literal["open", "closed", "all"] = "open",
+):
+    user = current(request)
+    where, params = [f"r.project_id IN {in_list(scope_ids(user, project_id))}"], _viewer(user)
     if repo_id is not None:
-        where.append("p.repo_id = ?")
-        params.append(repo_id)
+        where.append("p.repo_id = :repo_id")
+        params["repo_id"] = repo_id
     if state != "all":
-        where.append("p.state = ?")
-        params.append(state)
+        where.append("p.state = :state")
+        params["state"] = state
     prs = db.rows(
         f"""
-        SELECT p.*, r.full_name, {PENDING_COUNTS}, {UNSEEN_ACTIVITY} AS new_activity,
+        SELECT p.*, r.full_name, r.project_id, {PENDING_COUNTS}, {UNSEEN_ACTIVITY} AS new_activity,
                {NEW_REVIEW} AS new_review
         FROM pull_requests p
         JOIN repos r ON r.id = p.repo_id
         LEFT JOIN findings f ON f.pr_id = p.id
-        {"WHERE " + " AND ".join(where) if where else ""}
+        WHERE {" AND ".join(where)}
         GROUP BY p.id
         ORDER BY p.updated_at DESC
         LIMIT 500
         """,
-        tuple(params),
+        params,
     )
     return [_pr_out(pr) for pr in prs]
 
 
 @app.get("/api/prs/{pr_id}")
-async def get_pr(pr_id: int):
+async def get_pr(request: Request, pr_id: int):
+    user = current(request)
+    project = require(user, project_of("pr", pr_id), "view")
+    viewer = _viewer(user)
     pr = db.row(
-        f"SELECT p.*, r.full_name, {UNSEEN_ACTIVITY} AS new_activity, {NEW_REVIEW} AS new_review "
-        "FROM pull_requests p JOIN repos r ON r.id = p.repo_id WHERE p.id = ?",
-        (pr_id,),
+        f"SELECT p.*, r.full_name, r.project_id, {UNSEEN_ACTIVITY} AS new_activity, {NEW_REVIEW} AS new_review, "
+        f"{SEEN} AS my_last_viewed_at "
+        "FROM pull_requests p JOIN repos r ON r.id = p.repo_id WHERE p.id = :pr_id",
+        {**viewer, "pr_id": pr_id},
     )
-    if not pr:
-        raise HTTPException(404, "Pull request not found")
     activity = db.rows(
-        "SELECT a.*, a.created_at > COALESCE(?, '') AS is_new FROM pr_activity a "
-        "WHERE a.pr_id = ? ORDER BY a.created_at DESC",
-        (pr["last_viewed_at"], pr_id),
+        "SELECT a.*, a.created_at > :seen AS is_new, (a.is_mine = 1 OR lower(a.author) = :me) AS is_mine "
+        "FROM pr_activity a WHERE a.pr_id = :pr_id ORDER BY a.created_at DESC",
+        {"seen": pr["my_last_viewed_at"], "me": viewer["me"], "pr_id": pr_id},
     )
     findings = db.rows(
         f"SELECT f.* FROM findings f WHERE f.pr_id = ? "
@@ -374,25 +525,46 @@ async def get_pr(pr_id: int):
     for f in findings:
         f["draft_comment"] = compose_comment(f) if f["status"] == "pending" else None
     reviews = db.rows("SELECT * FROM reviews WHERE pr_id = ? ORDER BY id DESC LIMIT 20", (pr_id,))
-    return {"pr": _pr_out(pr), "findings": findings, "reviews": reviews, "activity": activity}
+    pr["last_viewed_at"] = pr.pop("my_last_viewed_at")
+    return {
+        "pr": _pr_out(pr),
+        "findings": findings,
+        "reviews": reviews,
+        "activity": activity,
+        "project": {
+            "id": project["id"],
+            "name": project["name"],
+            "require_own_github": bool(project["require_own_github"]),
+        },
+        "permissions": access.permissions(user, project),
+    }
 
 
 @app.post("/api/prs/{pr_id}/seen")
-async def mark_seen(pr_id: int):
-    db.execute("UPDATE pull_requests SET last_viewed_at = ? WHERE id = ?", (now(), pr_id))
+async def mark_seen(request: Request, pr_id: int):
+    user = current(request)
+    require(user, project_of("pr", pr_id), "view")
+    db.execute(
+        "INSERT INTO pr_views (user_id, pr_id, last_viewed_at) VALUES (?, ?, ?) "
+        "ON CONFLICT(user_id, pr_id) DO UPDATE SET last_viewed_at = excluded.last_viewed_at",
+        (user.id, pr_id, now()),
+    )
     return {"ok": True}
 
 
 @app.post("/api/prs/{pr_id}/review")
-async def review_pr(pr_id: int):
+async def review_pr(request: Request, pr_id: int):
+    user = current(request)
+    project = require(user, project_of("pr", pr_id), "triage")
+    if project["paused"]:
+        raise HTTPException(409, f"The {project['name']} project is paused")
     pr = db.row("SELECT * FROM pull_requests WHERE id = ?", (pr_id,))
-    if not pr:
-        raise HTTPException(404, "Pull request not found")
     if pr["state"] != "open":
         raise HTTPException(409, "This PR is closed")
     if pr["review_status"] in ACTIVE_STATUSES:
         raise HTTPException(409, "A review is already queued or running")
     service.request_review(pr_id)
+    audit(user, "pr.review", project_id=project["id"], pr_id=pr_id)
     return {"ok": True}
 
 
@@ -401,10 +573,15 @@ class ApprovePr(BaseModel):
 
 
 @app.post("/api/prs/{pr_id}/approve")
-async def approve(pr_id: int, body: ApprovePr):
-    result = await asyncio.to_thread(_decide, approve_pr, pr_id, body.body)
+async def approve(request: Request, pr_id: int, body: ApprovePr):
+    user = current(request)
+    project = require(user, project_of("pr", pr_id), "approve")
+    poster = await asyncio.to_thread(_poster, user, project, approval=True)
+    result = await asyncio.to_thread(_decide, approve_pr, pr_id, body.body, poster)
+    audit(user, "pr.approve", project_id=project["id"], pr_id=pr_id,
+          detail={"posted_as": poster.login, "url": result["url"]})
     service.poll_now.set()
-    return result
+    return {**result, "posted_as": poster.login}
 
 
 # ---------------------------------------------------------------- findings
@@ -413,38 +590,46 @@ class AcceptFinding(BaseModel):
     body: str | None = Field(default=None, description="Edited comment text; omit to post the default")
 
 
-def _decide(fn, *args):
-    try:
-        return fn(*args)
-    except DecisionError as e:
-        raise HTTPException(409, str(e))
-
-
 @app.post("/api/findings/{finding_id}/accept")
-def accept(finding_id: int, body: AcceptFinding):
-    return _decide(accept_finding, finding_id, body.body)
+def accept(request: Request, finding_id: int, body: AcceptFinding):
+    user = current(request)
+    project = require(user, project_of("finding", finding_id), "post")
+    poster = _poster(user, project)
+    finding = _decide(accept_finding, finding_id, body.body, poster)
+    audit(user, "finding.post", project_id=project["id"], pr_id=finding["pr_id"], finding_id=finding_id,
+          detail={"posted_as": poster.login, "edited": body.body is not None, "url": finding["comment_url"]})
+    return finding
 
 
 @app.post("/api/findings/{finding_id}/decline")
-def decline(finding_id: int):
-    return _decide(decline_finding, finding_id)
+def decline(request: Request, finding_id: int):
+    user = current(request)
+    project = require(user, project_of("finding", finding_id), "triage")
+    finding = _decide(decline_finding, finding_id, user.label if config.AUTH_ENABLED else None)
+    audit(user, "finding.decline", project_id=project["id"], pr_id=finding["pr_id"], finding_id=finding_id)
+    return finding
 
 
 @app.post("/api/findings/{finding_id}/restore")
-def restore(finding_id: int):
-    return _decide(restore_finding, finding_id)
+def restore(request: Request, finding_id: int):
+    user = current(request)
+    project = require(user, project_of("finding", finding_id), "triage")
+    finding = _decide(restore_finding, finding_id)
+    audit(user, "finding.restore", project_id=project["id"], pr_id=finding["pr_id"], finding_id=finding_id)
+    return finding
 
 
 @app.get("/api/history")
-async def history(limit: int = 200):
+async def history(request: Request, project_id: int | None = None, limit: int = 200):
+    scope = in_list(scope_ids(current(request), project_id))
     return db.rows(
-        """
+        f"""
         SELECT f.id, f.severity, f.category, f.path, f.line, f.title, f.status, f.comment_url, f.decided_at,
-               p.id AS pr_id, p.number, p.title AS pr_title, r.full_name
+               f.decided_by, f.posted_as, p.id AS pr_id, p.number, p.title AS pr_title, r.full_name
         FROM findings f
         JOIN pull_requests p ON p.id = f.pr_id
         JOIN repos r ON r.id = p.repo_id
-        WHERE f.status IN ('posted', 'declined')
+        WHERE f.status IN ('posted', 'declined') AND r.project_id IN {scope}
         ORDER BY f.decided_at DESC
         LIMIT ?
         """,
@@ -467,14 +652,19 @@ async def get_settings():
 
 
 @app.put("/api/settings")
-async def put_settings(body: SettingsBody):
-    settings = db.update_settings(body.model_dump(exclude_none=True))
+async def put_settings(request: Request, body: SettingsBody):
+    user = current(request)
+    access.require_admin(user)
+    changes = body.model_dump(exclude_none=True)
+    settings = db.update_settings(changes)
+    audit(user, "settings.update", detail=changes)
     service.poll_now.set()
     return settings
 
 
 @app.post("/api/github/refresh")
-async def refresh_github():
+async def refresh_github(request: Request):
+    access.require_admin(current(request))
     await service.refresh_gh_user()
     return {"gh_user": service.gh_user, "gh_error": service.gh_error}
 
@@ -506,7 +696,12 @@ def run() -> None:
     import uvicorn
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
-    uvicorn.run(app, host=config.HOST, port=config.PORT)
+    problems = config.problems()
+    for problem in problems:
+        log.error("Configuration: %s", problem)
+    if problems:
+        raise SystemExit(1)
+    uvicorn.run(app, host=config.HOST, port=config.PORT, proxy_headers=True, forwarded_allow_ips="127.0.0.1")
 
 
 if __name__ == "__main__":

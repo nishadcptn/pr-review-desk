@@ -1,11 +1,15 @@
 """Runs Claude Code headless against a PR checkout and returns structured findings."""
 
 import json
+import logging
+import os
 import subprocess
 from pathlib import Path
 from typing import Any
 
 from . import config
+
+log = logging.getLogger("pr_reviewer")
 
 SEVERITIES = ("high", "medium", "low")
 CATEGORIES = ("bug", "security", "performance", "error-handling", "maintainability", "testing", "other")
@@ -83,6 +87,10 @@ class ReviewError(RuntimeError):
     pass
 
 
+class ClaudeRunError(ReviewError):
+    """Claude Code itself failed (not logged in, usage limit, API error), so another login may work."""
+
+
 def build_prompt(repo: str, pr: dict, diff: str, files: list[str]) -> str:
     if len(diff) > config.MAX_DIFF_CHARS:
         diff = diff[: config.MAX_DIFF_CHARS] + "\n... [diff truncated: read the remaining changed files directly]"
@@ -100,6 +108,24 @@ def build_prompt(repo: str, pr: dict, diff: str, files: list[str]) -> str:
 
 
 def run_review(cwd: Path, prompt: str, *, model: str = "", effort: str = "") -> dict[str, Any]:
+    """Review with the Claude login, the API key, or the login then the key (PRR_CLAUDE_AUTH)."""
+    if config.CLAUDE_AUTH == "api_key":
+        return _run_claude(cwd, prompt, model, effort, use_api_key=True)
+    try:
+        return _run_claude(cwd, prompt, model, effort, use_api_key=False)
+    except ClaudeRunError as e:
+        if config.CLAUDE_AUTH != "auto" or not config.ANTHROPIC_API_KEY:
+            raise
+        log.warning("Claude Code failed with its login (%s); retrying with the API key", e)
+        return _run_claude(cwd, prompt, model, effort, use_api_key=True)
+
+
+def _run_claude(cwd: Path, prompt: str, model: str, effort: str, *, use_api_key: bool) -> dict[str, Any]:
+    # Control which credentials Claude Code uses: an ANTHROPIC_API_KEY in the environment
+    # would otherwise take priority over its login.
+    env = {k: v for k, v in os.environ.items() if k not in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")}
+    if use_api_key:
+        env["ANTHROPIC_API_KEY"] = config.ANTHROPIC_API_KEY
     cmd = [
         config.CLAUDE_BIN, "-p",
         "--output-format", "json",
@@ -121,7 +147,7 @@ def run_review(cwd: Path, prompt: str, *, model: str = "", effort: str = "") -> 
     try:
         proc = subprocess.run(
             cmd, input=prompt, cwd=cwd, capture_output=True, text=True,
-            timeout=config.REVIEW_TIMEOUT_SECONDS,
+            timeout=config.REVIEW_TIMEOUT_SECONDS, env=env,
         )
     except subprocess.TimeoutExpired:
         raise ReviewError(f"Claude Code did not finish within {config.REVIEW_TIMEOUT_SECONDS}s")
@@ -132,10 +158,10 @@ def run_review(cwd: Path, prompt: str, *, model: str = "", effort: str = "") -> 
         data = json.loads(proc.stdout)
     except json.JSONDecodeError:
         detail = (proc.stderr or proc.stdout).strip()[-800:]
-        raise ReviewError(f"Claude Code failed (exit {proc.returncode}): {detail or 'no output'}")
+        raise ClaudeRunError(f"Claude Code failed (exit {proc.returncode}): {detail or 'no output'}")
 
     if data.get("is_error"):
-        raise ReviewError(f"Claude Code error: {data.get('result') or data.get('subtype')}")
+        raise ClaudeRunError(f"Claude Code error: {data.get('result') or data.get('subtype')}")
 
     output = data.get("structured_output")
     if output is None:
@@ -149,6 +175,7 @@ def run_review(cwd: Path, prompt: str, *, model: str = "", effort: str = "") -> 
         "findings": [f for f in (_clean(f) for f in output.get("findings", [])) if f],
         "cost_usd": data.get("total_cost_usd"),
         "duration_ms": data.get("duration_ms"),
+        "claude_auth": "api_key" if use_api_key else "login",
     }
 
 
