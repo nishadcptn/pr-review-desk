@@ -697,10 +697,12 @@ def compose_comment(f: dict) -> str:
     """The default text posted to GitHub for a finding; you can edit it before posting."""
     parts = [f"**[{f['severity'].capitalize()}] {f['title']}**", "", f["body"].strip()]
     if f.get("suggestion"):
+        longest = max((len(match.group()) for match in re.finditer(r"`+", f["suggestion"])), default=0)
+        fence = "`" * max(3, longest + 1)
         if f["in_diff"]:
-            parts += ["", "```suggestion", f["suggestion"], "```"]
+            parts += ["", fence + "suggestion", f["suggestion"], fence]
         else:
-            parts += ["", "Suggested change:", "", "```", f["suggestion"], "```"]
+            parts += ["", "Suggested change:", "", fence, f["suggestion"], fence]
     return "\n".join(parts)
 
 

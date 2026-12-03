@@ -104,7 +104,7 @@ test("requests a review and submits an explicit finding decision", async ({ page
       }],
       findings: [{
         id: 8, title: "Handle empty input", body: "Cover the empty case.", status, lifecycle: "persistent",
-        severity: "medium", path: "parser.py", line: 2, in_diff: 1, head_sha: sha, suggestion: "return None",
+        severity: "medium", path: "parser.py", line: 2, in_diff: 1, head_sha: sha, suggestion: "if not value:\n    return None",
         comment_url: status === "posted" ? "https://github.com/example/tool/pull/24#discussion_r1" : null,
       }],
     } });

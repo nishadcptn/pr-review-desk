@@ -215,7 +215,7 @@ To update: `git pull && docker compose pull && docker compose up -d`. Logs: `doc
 
 1. Every 90 seconds (configurable), it lists the open PRs of each watched repository.
 2. A PR that is new, or has new commits, is queued. Reviews run one at a time.
-3. For each review, the PR head is checked out into a temporary git worktree. Claude Code runs headless in it with read-only tools (`Read`, `Grep`, `Glob`) and returns findings as JSON: severity, file, line, title, comment and an optional one-line suggestion.
+3. For each review, the PR head is checked out into a temporary git worktree. Claude Code runs headless in it with read-only tools (`Read`, `Grep`, `Glob`) and returns findings as JSON: severity, file, line, title, comment and an optional replacement for one original line, which can expand into several lines.
 4. Findings appear in the dashboard. Nothing reaches GitHub until you click **Accept & post**.
 5. If a finding's line is part of the PR diff, it's posted as an inline comment on that line. Otherwise it's posted as a PR comment that links to the line, because GitHub only accepts inline comments on lines in the diff.
 

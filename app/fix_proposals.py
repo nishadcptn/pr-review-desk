@@ -130,10 +130,10 @@ def prepare(pr_id: int, project_id: int, ids: list[int]) -> dict:
     by_path = defaultdict(dict)
     for finding in findings:
         path, line, suggestion = finding["path"], finding["line"], finding["suggestion"]
-        if not path or not line or not suggestion or len(suggestion) > 4000 or any(
-            ord(char) < 32 and char != "\t" for char in suggestion
+        if not path or not line or not suggestion or len(suggestion) > 4000 or suggestion.count("\n") >= 20 or any(
+            ord(char) < 32 and char not in "\t\n" for char in suggestion
         ):
-            raise ProposalError("Only bounded single-line suggestions can be combined")
+            raise ProposalError("Select bounded replacements of up to 20 lines for reviewed source lines")
         if line in by_path[path] and by_path[path][line] != suggestion:
             raise ProposalError("Two suggestions propose different edits to the same line")
         by_path[path][line] = suggestion
@@ -146,12 +146,14 @@ def prepare(pr_id: int, project_id: int, ids: list[int]) -> dict:
         original, mode = _existing_file(repo, tree_sha, path, trees)
         old = original.splitlines(keepends=True)
         new = old.copy()
-        for line, replacement in replacements.items():
+        for line, replacement in sorted(replacements.items(), reverse=True):
             if not 1 <= line <= len(old):
                 raise ProposalError("A suggested line is outside the reviewed file")
-            _check_placement(path, old, line, replacement)
+            replacement_lines = replacement.split("\n")
+            _check_placement(path, old, line, replacement_lines[0])
             suffix = "\r\n" if old[line - 1].endswith("\r\n") else "\n" if old[line - 1].endswith("\n") else ""
-            new[line - 1] = replacement + suffix
+            newline = suffix or ("\r\n" if "\r\n" in original else "\n")
+            new[line - 1:line] = [part + newline for part in replacement_lines[:-1]] + [replacement_lines[-1] + suffix]
         if new == old:
             continue
         diff.extend(difflib.unified_diff(
