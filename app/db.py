@@ -87,6 +87,15 @@ CREATE TABLE IF NOT EXISTS ai_usage (
 );
 CREATE INDEX IF NOT EXISTS idx_ai_usage_day ON ai_usage(day);
 
+CREATE TABLE IF NOT EXISTS private_review_notes (
+    pr_id       INTEGER NOT NULL REFERENCES pull_requests(id) ON DELETE CASCADE,
+    project_id  INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    user_id     INTEGER REFERENCES users(id) ON DELETE CASCADE,
+    body        TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_review_note_scope
+ON private_review_notes (pr_id, project_id, COALESCE(user_id, 0));
+
 CREATE TABLE IF NOT EXISTS pr_chat_turns (
     id          INTEGER PRIMARY KEY,
     pr_id       INTEGER NOT NULL REFERENCES pull_requests(id) ON DELETE CASCADE,

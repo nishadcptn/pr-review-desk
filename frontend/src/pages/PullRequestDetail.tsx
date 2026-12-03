@@ -4,7 +4,7 @@ import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { ArrowLeft, Check, CircleAlert, CircleCheck, ExternalLink, FileCode, GitBranch, Inbox, MessageSquare, Pencil, RefreshCw, Sparkles, Undo2, X } from "lucide-react";
 import { api, useApi, type Activity, type Finding, type FindingStatus, type JiraAssessment, type Permission, type PullRequest, type QaCheck, type Review, type ReviewImpact, type Severity } from "../api";
-import { AuthorChip, Badge, Button, Card, EmptyState, ErrorBanner, LoadingBlock, Modal, ReviewStatusBadge, SeverityBadge, cx, useToast } from "../components/ui";
+import { AuthorChip, Badge, Button, Card, EmptyState, ErrorBanner, LoadingBlock, Modal, ReviewStatusBadge, SeverityBadge, cx, inputClass, useToast } from "../components/ui";
 import { formatCost, formatDuration, shortSha, timeAgo } from "../format";
 import { NewReviewBadge, PrIcon, pullsLink } from "./PullRequests";
 import { ActivityItem, PrStateChips } from "../components/activity";
@@ -158,7 +158,7 @@ export default function PullRequestDetail() {
         </div>
       </div>
 
-      <ApproveDialog open={approving} onClose={() => setApproving(false)} pr={pr} project={data.project} pending={counts.pending} onDone={reload} />
+      <ApproveDialog key={`${session.me.user.id}-${data.project.id}-${pr.id}`} open={approving} onClose={() => setApproving(false)} pr={pr} project={data.project} pending={counts.pending} onDone={reload} />
       <GitHubStatus pr={pr} pending={counts.pending} />
       <ReviewSummary pr={pr} latest={latest} />
       {!!data.related_pull_requests?.length && (
@@ -181,6 +181,7 @@ export default function PullRequestDetail() {
         </details>
       )}
       <PullRequestDiff key={pr.id} pr={pr} findings={data.findings} />
+      {can("triage") && <PrivateReviewNote key={`note-${data.project.id}-${pr.id}`} prId={pr.id} />}
       {data.chat_enabled && <PullRequestChat key={`chat-${pr.id}`} prId={pr.id} headSha={pr.head_sha} />}
       {data.fix_proposals_enabled && <FixProposals key={`fix-${pr.id}`} pr={pr} findings={data.findings} />}
 
@@ -424,6 +425,56 @@ function ImpactSummary({ impact }: { impact: ReviewImpact }) {
   );
 }
 
+function PrivateReviewNote({ prId }: { prId: number }) {
+  const { me } = useSession();
+  const [open, setOpen] = useState(false);
+  const [draft, setDraft] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const toast = useToast();
+  const path = `/prs/${prId}/private-note`;
+  const { data, error, reload } = useApi<{ body: string }>(open ? path : null, 0);
+
+  async function save() {
+    if (draft === null) return;
+    setBusy(true);
+    try {
+      await api(path, { method: "PUT", body: { body: draft } });
+      await reload();
+      setDraft(null);
+      toast("success", "Private note saved");
+    } catch (failure) {
+      toast("error", (failure as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <details className="mt-4 rounded-lg border border-border bg-subtle p-3" onToggle={(event) => setOpen(event.currentTarget.open)}>
+      <summary className="cursor-pointer text-sm font-medium">Private review note</summary>
+      <p className="mt-2 text-sm text-muted">{me.auth_enabled ? "Visible only to you in this project." : "Stored in this local PR Review Desk instance."}</p>
+      {error && <ErrorBanner>{error}</ErrorBanner>}
+      {data && (
+        <form className="mt-2 space-y-2" onSubmit={(event) => { event.preventDefault(); void save(); }}>
+          <textarea className={cx(inputClass, "h-auto resize-y")} aria-label="Private review note text"
+            rows={4} value={draft ?? data.body} maxLength={8000} disabled={busy}
+            onChange={(event) => setDraft(event.target.value)} />
+          <Button size="sm" type="submit" loading={busy} disabled={draft === null || draft === data.body}>Save note</Button>
+        </form>
+      )}
+    </details>
+  );
+}
+
+function readApprovalTemplates(key: string): string[] {
+  try {
+    const data: unknown = JSON.parse(localStorage.getItem(key) ?? "[]");
+    return Array.isArray(data) ? data.filter((item) => typeof item === "string").slice(0, 12) : [];
+  } catch {
+    return [];
+  }
+}
+
 function ApproveDialog({
   open, onClose, pr, project, pending, onDone,
 }: { open: boolean; onClose: () => void; pr: PullRequest; project: Detail["project"]; pending: number; onDone: () => void }) {
@@ -433,6 +484,20 @@ function ApproveDialog({
   const toast = useToast();
   const asSelf = me.auth_enabled && me.user.can_post_as_self;
   const blocked = me.auth_enabled && project.require_own_github && !asSelf;
+  const templateKey = `prr.approval-templates.${me.user.id}.${project.id}`;
+  const [templates, setTemplates] = useState(() => readApprovalTemplates(templateKey));
+  const saved = templates.includes(text.trim());
+
+  function updateTemplates() {
+    const value = text.trim();
+    const next = saved ? templates.filter((template) => template !== value) : [...templates, value];
+    try {
+      localStorage.setItem(templateKey, JSON.stringify(next));
+      setTemplates(next);
+    } catch {
+      toast("error", "Templates could not be stored in this browser");
+    }
+  }
 
   const submit = async () => {
     setBusy(true);
@@ -472,6 +537,19 @@ function ApproveDialog({
         placeholder="Optional comment"
         className="w-full resize-y rounded-lg border border-border bg-bg p-3 text-sm leading-relaxed outline-none focus:border-accent focus:ring-3 focus:ring-accent/15"
       />
+      <div className="my-2 flex flex-wrap items-center gap-2">
+        {!!templates.length && (
+          <select className={cx(inputClass, "!w-auto max-w-full")} aria-label="Approval comment template"
+            value={saved ? text.trim() : ""} onChange={(event) => { if (event.target.value) setText(event.target.value); }}>
+            <option value="">Use a saved template</option>
+            {templates.map((template) => <option key={template} value={template}>{template.slice(0, 72)}</option>)}
+          </select>
+        )}
+        <Button size="sm" type="button" onClick={updateTemplates}
+          disabled={!text.trim() || (!saved && templates.length >= 12) || text.trim().length > 5000}>
+          {saved ? "Remove template" : "Save as template"}
+        </Button>
+      </div>
       <p className="mt-1 text-xs text-muted">
         {!me.auth_enabled ? (
           <>Submitted as an approving review under your GitHub account</>

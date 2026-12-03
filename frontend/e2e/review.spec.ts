@@ -21,6 +21,7 @@ test("requests a review and submits an explicit finding decision", async ({ page
   let status = "pending";
   let review = "done";
   let turns: object[] = [];
+  let note = "";
   let proposals: { applied_sha: string | null; follow_up_number: number | null }[] = [];
   await page.route("**/api/**", async (route) => {
     const request = route.request();
@@ -31,6 +32,10 @@ test("requests a review and submits an explicit finding decision", async ({ page
       service_github_user: "reviewer", projects: [project],
     } });
     if (path === "/api/status") return route.fulfill({ json: { gh_user: "reviewer", queued: 0 } });
+    if (path === "/api/prs/7/private-note") {
+      if (request.method() === "PUT") note = request.postDataJSON().body;
+      return route.fulfill({ json: { body: note } });
+    }
     if (path === "/api/prs/7/fix-proposals") {
       if (request.method() === "GET") return route.fulfill({ json: proposals });
       expect(request.postDataJSON()).toEqual({ finding_ids: [8] });
@@ -161,6 +166,13 @@ test("requests a review and submits an explicit finding decision", async ({ page
   await expect(page.getByRole("main")).toBeVisible();
   const result = await new AxeBuilder({ page }).include("main").withTags(["wcag2a"]).analyze();
   expect(result.violations.map(({ id }) => id)).toEqual([]);
+
+  await page.getByText("Private review note", { exact: true }).click();
+  const noteField = page.getByRole("textbox", { name: "Private review note text" });
+  await noteField.fill("Check the rollback procedure");
+  await page.getByRole("button", { name: "Save note" }).click();
+  await expect(page.getByText("Private note saved")).toBeVisible();
+  expect(note).toBe("Check the rollback procedure");
 
   await page.getByRole("button", { name: "Fix proposals", exact: true }).click();
   await page.getByRole("checkbox", { name: /parser.py:2/ }).check();

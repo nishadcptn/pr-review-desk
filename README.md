@@ -34,6 +34,7 @@ Run it on your own machine with one command, `npx pr-review-desk`, using the `gh
 - **Choose a review provider.** Use a Claude login or API key, a Codex model through the OpenAI API, Gemini through the Google API, or a local Ollama model.
 - **Review the changes in context.** Browse highlighted diffs with inline findings, compare overlapping PR paths, and see merge risk evidence, Python import references, and proposed manual QA scenarios. Search and filter the inbox, sort by risk or review urgency, and save named views in your browser.
 - **Refine reviews.** Set project and repository rules, track findings across commits, record feedback, and optionally enable PR chat, Jira acceptance criteria, or a second verification pass.
+- **Keep private notes and templates.** Save a personal note for a PR in its project. Save reusable approval comments in your current browser.
 - **Control usage and access.** Limit concurrent workers and daily AI operations, inspect usage, and optionally expose a project-scoped read-only MCP endpoint.
 - **Preview fixes.** Combine compatible suggestions into a multi-file diff and explicitly approve applying it to a separate GitHub branch. Once applied, you can explicitly open a draft follow-up PR against the original PR branch.
 - **Light and dark.** Follows your system, or pick a theme at the top right.

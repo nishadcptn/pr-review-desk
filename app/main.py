@@ -669,6 +669,51 @@ async def get_pr(request: Request, pr_id: int):
     }
 
 
+class PrivateReviewNote(BaseModel):
+    body: str = Field(max_length=8000)
+
+
+@app.get("/api/prs/{pr_id}/private-note")
+def get_private_review_note(request: Request, pr_id: int):
+    user = current(request)
+    project_id = project_of("pr", pr_id)
+    require(user, project_id, "triage")
+    note = db.row(
+        "SELECT n.body FROM private_review_notes n JOIN pull_requests p ON p.id = n.pr_id "
+        "JOIN repos r ON r.id = p.repo_id AND r.project_id = n.project_id "
+        "WHERE n.pr_id = ? AND n.project_id = ? AND n.user_id IS ?",
+        (pr_id, project_id, user.id or None),
+    )
+    return note or {"body": ""}
+
+
+@app.put("/api/prs/{pr_id}/private-note")
+def save_private_review_note(request: Request, pr_id: int, body: PrivateReviewNote):
+    user = current(request)
+    project_id = project_of("pr", pr_id)
+    require(user, project_id, "triage")
+    with db.tx() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        if not conn.execute(
+            "SELECT 1 FROM pull_requests p JOIN repos r ON r.id = p.repo_id WHERE p.id = ? AND r.project_id = ?",
+            (pr_id, project_id),
+        ).fetchone():
+            raise HTTPException(409, "The pull request moved to another project")
+        if body.body.strip():
+            conn.execute(
+                "INSERT INTO private_review_notes (pr_id, project_id, user_id, body) VALUES (?, ?, ?, ?) "
+                "ON CONFLICT DO UPDATE SET body = excluded.body",
+                (pr_id, project_id, user.id or None, body.body),
+            )
+        else:
+            conn.execute(
+                "DELETE FROM private_review_notes WHERE pr_id = ? AND project_id = ? AND user_id IS ?",
+                (pr_id, project_id, user.id or None),
+            )
+    audit(user, "review.note.save", project_id=project_id, pr_id=pr_id)
+    return {"body": body.body if body.body.strip() else ""}
+
+
 class AskPullRequest(BaseModel):
     question: str = Field(min_length=1, max_length=2000)
 
