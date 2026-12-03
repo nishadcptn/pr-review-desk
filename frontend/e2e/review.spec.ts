@@ -267,6 +267,16 @@ test("paginates the pull request inbox and resets the page when filters change",
   await expect(page.getByText("Matching result")).toBeVisible();
   await expect(page).toHaveURL(/q=matching/);
   await expect(page).not.toHaveURL(/page=2/);
+  await page.getByRole("combobox", { name: "Sort pull requests" }).selectOption("risk");
+  await page.getByRole("textbox", { name: "Inbox view name" }).fill("Risk queue");
+  await page.getByRole("button", { name: "Save view" }).click();
+  await page.getByRole("button", { name: "Clear", exact: true }).click();
+  await expect(page.getByText("Inbox item 1")).toBeVisible();
+  await page.reload();
+  await page.getByRole("combobox", { name: "Saved inbox view" }).selectOption("Risk queue");
+  await page.getByRole("button", { name: "Apply view" }).click();
+  await expect(page).toHaveURL(/sort=risk/);
+  await expect(page.getByText("Matching result")).toBeVisible();
   await page.setViewportSize({ width: 390, height: 840 });
   await page.emulateMedia({ colorScheme: "dark" });
   await expect(page.getByRole("combobox", { name: "Sort pull requests" })).toBeVisible();

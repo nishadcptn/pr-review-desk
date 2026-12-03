@@ -32,12 +32,16 @@ Run it on your own machine with one command, `npx pr-review-desk`, using the `gh
 - **Projects.** Group repositories into projects, each with its own dashboard and settings. Pause a project, review only on request, or use a different model per project.
 - **For teams (optional).** Sign in with Auth0, Google, GitHub or any OpenID Connect provider. Give people a role per project (viewer, reviewer, approver, admin), and see who did what in the audit log. People who connect GitHub post comments and approvals as themselves.
 - **Choose a review provider.** Use a Claude login or API key, a Codex model through the OpenAI API, Gemini through the Google API, or a local Ollama model.
-- **Review the changes in context.** Browse highlighted diffs with inline findings, search and filter the paginated inbox, compare overlapping PR paths, and see merge risk evidence, direct Python import references for GitHub reviews, and proposed manual QA scenarios with setup, steps, and expected results.
+- **Review the changes in context.** Browse highlighted diffs with inline findings, compare overlapping PR paths, and see merge risk evidence, Python import references, and proposed manual QA scenarios. Search and filter the inbox, sort by risk or review urgency, and save named views in your browser.
 - **Refine reviews.** Set project and repository rules, track findings across commits, record feedback, and optionally enable PR chat, Jira acceptance criteria, or a second verification pass.
 - **Control usage and access.** Limit concurrent workers and daily AI operations, inspect usage, and optionally expose a project-scoped read-only MCP endpoint.
 - **Preview fixes.** Combine compatible suggestions into a multi-file diff and explicitly approve applying it to a separate GitHub branch. Once applied, you can explicitly open a draft follow-up PR against the original PR branch.
 - **Light and dark.** Follows your system, or pick a theme at the top right.
 - **Low API cost.** It polls GitHub with your login and fetches activity in batches, only for PRs that changed.
+
+### Inbox sorting
+
+Risk sorting puts elevated risk first, then reviews with no elevated signals, then unassessed PRs. Urgency sorting puts non-drafts first, prioritizes changes requested and reviews needed, and breaks ties with the oldest PR first. Named views are stored per user and project in the current browser.
 
 ### Version-controlled review conventions
 
