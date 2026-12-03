@@ -88,6 +88,7 @@ JIRA_PROJECT_MAP = os.environ.get("PRR_JIRA_PROJECT_MAP", "")
 JIRA_CRITERIA_FIELD = os.environ.get("PRR_JIRA_CRITERIA_FIELD", "").strip()
 JIRA_AI = _flag("PRR_JIRA_AI")
 
+FIX_PROPOSALS_ENABLED = _flag("PRR_FIX_PROPOSALS")
 PR_CHAT_ENABLED = _flag("PRR_PR_CHAT")
 REVIEW_VERIFY_PROVIDER = os.environ.get("PRR_REVIEW_VERIFY_PROVIDER", "").strip().lower()
 REVIEW_VERIFY_MODEL = os.environ.get("PRR_REVIEW_VERIFY_MODEL", "").strip()

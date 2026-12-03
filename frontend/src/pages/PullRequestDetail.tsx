@@ -9,6 +9,7 @@ import { formatCost, formatDuration, shortSha, timeAgo } from "../format";
 import { NewReviewBadge, PrIcon, pullsLink } from "./PullRequests";
 import { ActivityItem, PrStateChips } from "../components/activity";
 import { useSession } from "../session";
+import { FixProposals } from "../components/FixProposals";
 import { PullRequestChat } from "../components/PullRequestChat";
 import { PullRequestDiff } from "../components/PullRequestDiff";
 
@@ -20,6 +21,7 @@ interface Detail {
   project: { id: number; name: string; require_own_github: boolean };
   permissions: Permission[];
   chat_enabled?: boolean;
+  fix_proposals_enabled?: boolean;
   related_pull_requests?: { id: number; number: number; title: string; overlap_count: number; paths: string[]; dependency_paths?: string[] }[];
 }
 
@@ -178,7 +180,8 @@ export default function PullRequestDetail() {
         </details>
       )}
       <PullRequestDiff key={pr.id} pr={pr} findings={data.findings} />
-      {data.chat_enabled && <PullRequestChat key={pr.id} prId={pr.id} headSha={pr.head_sha} />}
+      {data.chat_enabled && <PullRequestChat key={`chat-${pr.id}`} prId={pr.id} headSha={pr.head_sha} />}
+      {data.fix_proposals_enabled && <FixProposals key={`fix-${pr.id}`} pr={pr} findings={data.findings} />}
 
       <div className="mt-8 mb-3 flex flex-wrap items-center justify-between gap-3">
         <div className="flex gap-1 border-b border-border">

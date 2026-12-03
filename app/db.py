@@ -53,6 +53,23 @@ CREATE TABLE IF NOT EXISTS reviews (
     finished_at     TEXT
 );
 
+CREATE TABLE IF NOT EXISTS fix_proposals (
+    id             TEXT PRIMARY KEY,
+    pr_id          INTEGER NOT NULL REFERENCES pull_requests(id) ON DELETE CASCADE,
+    project_id     INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    head_sha       TEXT NOT NULL,
+    original_tree  TEXT NOT NULL,
+    patch          TEXT NOT NULL,
+    edits          TEXT NOT NULL,
+    branch         TEXT NOT NULL,
+    prepared_sha   TEXT,
+    applied_sha    TEXT,
+    rollback_sha   TEXT,
+    rolled_back    INTEGER NOT NULL DEFAULT 0,
+    created_at     TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_fix_proposals_pr ON fix_proposals(pr_id, project_id, created_at);
+
 CREATE TABLE IF NOT EXISTS review_paths (
     review_id  INTEGER NOT NULL REFERENCES reviews(id) ON DELETE CASCADE,
     path       TEXT NOT NULL,
