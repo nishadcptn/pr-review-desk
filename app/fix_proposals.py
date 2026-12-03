@@ -88,6 +88,35 @@ def _existing_file(repo: str, tree_sha: str, path: str, trees: dict) -> tuple[st
     return content, item["mode"]
 
 
+# A suggestion replaces exactly the line the review named. Models sometimes name a line next to
+# the one they mean, and replacing the wrong line can silently delete unrelated code, so refuse a
+# suggestion that clearly matches a nearby line better than its own.
+PLACEMENT_WINDOW = 3
+PLACEMENT_MIN_MATCH = 0.8
+PLACEMENT_MARGIN = 0.25
+
+
+def _similarity(a: str, b: str) -> float:
+    return difflib.SequenceMatcher(None, a.strip(), b.strip()).ratio()
+
+
+def _check_placement(path: str, lines: list[str], line: int, suggestion: str) -> None:
+    target = _similarity(lines[line - 1], suggestion)
+    best_line, best = line, target
+    for other in range(max(1, line - PLACEMENT_WINDOW), min(len(lines), line + PLACEMENT_WINDOW) + 1):
+        text = lines[other - 1].strip()
+        if other == line or len(text) < 4:  # braces and blank lines say nothing about placement
+            continue
+        score = _similarity(text, suggestion)
+        if score > best:
+            best_line, best = other, score
+    if best_line != line and best >= PLACEMENT_MIN_MATCH and best - target >= PLACEMENT_MARGIN:
+        raise ProposalError(
+            f"The suggestion for {path}:{line} looks like it belongs on line {best_line}. "
+            "Check the finding, then apply the change by hand"
+        )
+
+
 def prepare(pr_id: int, project_id: int, ids: list[int]) -> dict:
     pr = _snapshot(pr_id, project_id)
     repo, head = pr["full_name"], pr["head_sha"]
@@ -120,6 +149,7 @@ def prepare(pr_id: int, project_id: int, ids: list[int]) -> dict:
         for line, replacement in replacements.items():
             if not 1 <= line <= len(old):
                 raise ProposalError("A suggested line is outside the reviewed file")
+            _check_placement(path, old, line, replacement)
             suffix = "\r\n" if old[line - 1].endswith("\r\n") else "\n" if old[line - 1].endswith("\n") else ""
             new[line - 1] = replacement + suffix
         if new == old:
