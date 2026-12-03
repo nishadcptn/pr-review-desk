@@ -110,3 +110,8 @@
 
 - Task 18 merged through PR #38 at 1da1d3bbebc7095943f11b33f5175d9df71a55cd.
 - Task 19 pins Docker base manifests and npm, Claude Code, uv and Ruff. Verified registry manifests, Claude CLI restricted flags, frozen installs, 142 backend tests, lint, shell syntax and frontend build.
+
+## Task 20 continuation
+
+- Task 19 merged through PR #39 at c2c75a4a39c67e6990ef118885acf4c93b4f1972. Backend, frontend, package, Docker and secret checks passed in GitHub.
+- Task 20 adds a disabled-by-default, project-scoped read-only MCP endpoint. 143 backend tests and Ruff passed locally.

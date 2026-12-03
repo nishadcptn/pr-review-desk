@@ -256,7 +256,7 @@ ADDED_COLUMNS = {
         # activity counts as new for people who haven't opened the PR yet.
         "last_viewed_at": "TEXT",
     },
-    "projects": {"review_rules": "TEXT"},
+    "projects": {"review_rules": "TEXT", "mcp_scope": "TEXT"},
     "repos": {
         "review_rules": "TEXT",
         "project_id": "INTEGER REFERENCES projects(id)",
@@ -328,6 +328,8 @@ def init() -> None:
             )
         conn.execute("CREATE INDEX IF NOT EXISTS idx_reviews_lease ON reviews(status, lease_until)")
         _migrate(conn)
+        conn.execute("UPDATE projects SET mcp_scope = lower(hex(randomblob(16))) WHERE mcp_scope IS NULL")
+        conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_projects_mcp_scope ON projects(mcp_scope)")
 
 
 def _migrate(conn: sqlite3.Connection) -> None:

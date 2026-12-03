@@ -212,3 +212,9 @@ Set `PRR_AI_DAILY_CALL_LIMIT` to a deployment-wide operation limit that resets a
 ### Runtime upgrades
 
 Update the Claude Code default in `docker-entrypoint.sh` with an exact version and verify its restricted review flags. Docker keeps separately versioned installations on the data volume, so switching versions does not overwrite the previous CLI. Update Docker base tags and index digests together. Advance uv in Docker and CI together, check `uv sync --frozen` and `npm ci`, and run the build, browser suite and container smoke tests.
+
+### Read-only MCP server
+
+The stateless Streamable HTTP endpoint is `POST /mcp`. It is disabled by default. Choose one dashboard project and copy its `mcp_scope` from the authenticated `GET /api/projects` response into `PRR_MCP_PROJECT_SCOPE`. Generate a random token with at least 32 bytes of entropy, set its lowercase SHA-256 digest in `PRR_MCP_TOKEN_SHA256`, and configure the client with the original token as `Authorization: Bearer <token>`. Restart after changing the settings. Use TLS for remote access.
+
+The tools list repositories, pull requests and findings in that project only. Arguments are validated, pages are bounded, and IDs outside the configured scope return no data. This endpoint implements JSON responses without SSE and exposes no write tools.
