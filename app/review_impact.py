@@ -1,7 +1,11 @@
 """Derive review impact cues from changed paths at a fixed snapshot."""
 
+import ast
 from collections import Counter
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
+from time import monotonic
+
+from . import config, github
 
 _DEPENDENCIES = {
     "package.json", "package-lock.json", "pnpm-lock.yaml", "yarn.lock", "uv.lock",
@@ -41,3 +45,81 @@ def analyze(paths: list[str]) -> dict:
         "components": [{"name": name, "files": count} for name, count in components.most_common(10)],
         "signals": [{"label": label, "paths": evidence} for label, evidence in sorted(signals.items())],
     }
+
+
+def python_imports(worktree: Path, head: str, paths: list[str]) -> dict | None:
+    """Find direct imports of changed Python modules in unchanged snapshot files."""
+    targets = {}
+    for path in sorted(set(paths)):
+        file = PurePosixPath(path)
+        if file.suffix != ".py":
+            continue
+        parts = file.with_suffix("").parts
+        if parts[-1] == "__init__":
+            parts = parts[:-1]
+        if parts and all(part.isidentifier() for part in parts):
+            targets[".".join(parts)] = path
+    if not targets:
+        return None
+
+    limited = len(targets) > 24
+    targets = dict(list(targets.items())[:24])
+    # Match direct imports in conventional src layouts as well as repository-root layouts.
+    # Relative imports still resolve from the importing file's physical package path.
+    aliases = {
+        module.removeprefix("src."): path
+        for module, path in targets.items()
+        if module.startswith("src.")
+    }
+    absolute_targets = aliases | targets
+    patterns = sorted({module.rsplit(".", 1)[-1] for module in targets})
+    flags = [argument for pattern in patterns for argument in ("-e", pattern)]
+    references = []
+    result = {"references": references, "limited": limited}
+    try:
+        listing = github.git("grep", "-l", "-z", "-I", "-F", *flags, head, "--", "*.py", cwd=worktree, timeout=3)
+    except (github.GitHubError, UnicodeError) as error:
+        # Git grep exits 1 with no output when nothing matches.
+        result["limited"] |= not isinstance(error, github.GitHubError) or str(error) != f"{config.GIT_BIN} exited with code 1"
+        return result
+
+    changed = set(paths)
+    candidates = [entry.partition(":")[2] for entry in listing.split("\0") if entry]
+    candidates = [path for path in candidates if path not in changed]
+    result["limited"] |= len(candidates) > 32
+    deadline = monotonic() + 3
+    for path in candidates[:32]:
+        if monotonic() >= deadline:
+            result["limited"] = True
+            break
+        blob = f"{head}:{path}"
+        try:
+            if int(github.git("cat-file", "-s", blob, cwd=worktree, timeout=1)) > 128_000:
+                result["limited"] = True
+                continue
+            source = github.git("cat-file", "blob", blob, cwd=worktree, timeout=1)
+            tree = ast.parse(source)
+        except (github.GitHubError, UnicodeError, SyntaxError, ValueError, RecursionError):
+            result["limited"] = True
+            continue
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                modules = {alias.name for alias in node.names}
+            elif isinstance(node, ast.ImportFrom):
+                package = PurePosixPath(path).parts[:-1]
+                if node.level > len(package):
+                    continue
+                base = package[:len(package) - node.level + 1] if node.level else ()
+                prefix = ".".join((*base, node.module) if node.module else base)
+                modules = {prefix, *(f"{prefix}.{alias.name}" for alias in node.names)}
+            else:
+                continue
+            lookup = targets if isinstance(node, ast.ImportFrom) and node.level else absolute_targets
+            for module in sorted(modules & lookup.keys()):
+                if len(references) == 12:
+                    result["limited"] = True
+                    return result
+                reference = {"path": path, "line": node.lineno, "changed_path": lookup[module]}
+                if reference not in references:
+                    references.append(reference)
+    return result

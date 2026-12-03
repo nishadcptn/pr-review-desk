@@ -403,6 +403,10 @@ class Service:
                     paths = [item["filename"] for item in external_files]
                 lines = github.commentable_lines(diff)
                 impact = review_impact.analyze(paths)
+                if external_files is None:
+                    imports = review_impact.python_imports(worktree, head_sha, paths)
+                    if imports is not None:
+                        impact["python_imports"] = imports
                 provider = review_providers.get_provider(config.REVIEW_PROVIDER)
                 prompt = reviewer.build_prompt(
                     full_name, live, diff, paths,

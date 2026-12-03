@@ -377,6 +377,25 @@ function ImpactSummary({ impact }: { impact: ReviewImpact }) {
             ))}
           </ul>
         </div>
+        {impact.python_imports && (
+          <div>
+            <p className="font-medium">Direct Python imports in unchanged files</p>
+            <p className="text-muted">
+              {impact.python_imports.limited
+                ? "The scan was limited. Additional imports may exist."
+                : "Matches show where changed modules are imported."}
+            </p>
+            {impact.python_imports.references.length ? (
+              <ul className="mt-1 space-y-1">
+                {impact.python_imports.references.map(({ path, line, changed_path }) => (
+                  <li key={JSON.stringify([path, line, changed_path])} className="break-words">
+                    <code>{path}:{line}</code> imports <code>{changed_path}</code>
+                  </li>
+                ))}
+              </ul>
+            ) : <p className="text-muted">No matching imports found in the scanned files.</p>}
+          </div>
+        )}
         {impact.signals.length > 0 && (
           <div>
             <p className="font-medium">Potential impact based on paths</p>
