@@ -14,7 +14,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import access, auth, config, db, github, jira, manage, pr_chat, review_providers
+from . import access, ai_usage, auth, config, db, github, jira, manage, pr_chat, review_providers
 from .access import LOCAL_USER, User, audit, in_list, load_user, project_of, require, scope_ids
 from .review_rules import ReviewRules, for_api
 from .service import (
@@ -665,7 +665,7 @@ def ask_pr_chat(request: Request, pr_id: int, body: AskPullRequest):
         raise HTTPException(422, "Enter a question")
     try:
         return pr_chat.ask(pr_id, project_id, user, question)
-    except pr_chat.ChatBusy as error:
+    except (pr_chat.ChatBusy, ai_usage.BudgetExceeded) as error:
         raise HTTPException(429, str(error)) from None
     except pr_chat.SnapshotChanged as error:
         raise HTTPException(409, str(error)) from None
@@ -832,6 +832,12 @@ class SettingsBody(BaseModel):
     model: str | None = Field(default=None, max_length=100)
     effort: Literal["", "low", "medium", "high", "xhigh", "max"] | None = None
     review_drafts: bool | None = None
+
+
+@app.get("/api/ai-usage")
+def get_ai_usage(request: Request):
+    access.require_admin(current(request))
+    return ai_usage.today()
 
 
 @app.get("/api/settings")

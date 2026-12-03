@@ -3,7 +3,7 @@
 import json
 from threading import BoundedSemaphore
 
-from . import config, db, github, review_providers
+from . import ai_usage, config, db, github, review_providers
 from .access import User, require
 from .service import now
 
@@ -89,7 +89,7 @@ def _ask(pr_id: int, project_id: int, user: User, question: str) -> dict:
         raise SnapshotChanged("The pull request changed. Reload and try again.")
     provider = review_providers.get_provider(config.REVIEW_PROVIDER)
     model = pr["model"] if pr["model"] is not None else db.get_settings()["model"]
-    answer = provider.answer(prompt, model)
+    answer = ai_usage.run(config.REVIEW_PROVIDER, "chat", provider.answer, prompt, model)
     if not isinstance(answer, str) or not answer.strip():
         raise review_providers.ReviewProviderError("The review provider returned an empty answer")
     with db.tx() as conn:

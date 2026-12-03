@@ -5,7 +5,7 @@ import json
 import re
 from urllib.parse import urlencode
 
-from . import config, review_http, review_providers
+from . import ai_usage, config, review_http, review_providers
 
 _PREFIX = re.compile(r"[A-Z][A-Z0-9]{1,19}")
 _KEY = re.compile(r"(?<![A-Za-z0-9])[A-Z][A-Z0-9]{1,19}-[1-9][0-9]{0,9}(?![A-Za-z0-9])")
@@ -111,7 +111,7 @@ def assess(project_id: int, pr: dict, diff: str, provider: review_providers.Revi
             + json.dumps({"issues": issues, "diff": diff[:40_000]}, ensure_ascii=False)
         )
         try:
-            answer = provider.answer(prompt, model)
+            answer = ai_usage.run(config.REVIEW_PROVIDER, "jira", provider.answer, prompt, model)
             if isinstance(answer, str):
                 assessment = answer.strip()[:8000] or None
         except review_providers.ReviewProviderError:

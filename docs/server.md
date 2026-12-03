@@ -203,3 +203,7 @@ The app reads up to three allowed Jira keys found in a PR title, head branch, or
 ### Independent finding verification
 
 Set `PRR_REVIEW_VERIFY_PROVIDER` to a configured provider to add a second, tool-free pass. `PRR_REVIEW_VERIFY_MODEL` optionally selects its model. The verifier receives up to 15 draft findings and a diff capped at 45,000 characters. Enable it only when repository context is approved for that provider. A second call may consume extra quota. If verification fails or the diff is too large, all original findings remain. High-severity and security findings always remain available for a human decision.
+
+### AI operation budgets and observability
+
+Set `PRR_AI_DAILY_CALL_LIMIT` to a deployment-wide operation limit that resets at midnight UTC. Zero leaves the budget unlimited. Review, chat, Jira assessment and verification reserve a slot before calling the provider, including failed or interrupted requests. A Claude login-to-key fallback is part of the same logical operation. Administrators can inspect current-day counts, duration and available provider-reported cost at `GET /api/ai-usage`. Cost remains unknown where the provider does not report it. Telemetry excludes prompts, code, credentials, and provider error bodies.
