@@ -1,22 +1,28 @@
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useLocation, useSearchParams } from "react-router-dom";
 import { GitMerge, GitPullRequest, GitPullRequestClosed, GitPullRequestDraft, Search, Sparkles, X } from "lucide-react";
 import { useApi, withProject, type PullRequest, type Repo } from "../api";
-import { AuthorChip, Badge, Card, EmptyState, ErrorBanner, LoadingBlock, PageHeader, ReviewStatusBadge, SeverityCounts, cx, inputClass } from "../components/ui";
+import { AuthorChip, Badge, Button, Card, EmptyState, ErrorBanner, LoadingBlock, PageHeader, ReviewStatusBadge, SeverityCounts, cx, inputClass } from "../components/ui";
 import { timeAgo } from "../format";
 import { PrStateChips } from "../components/activity";
 import { useSession } from "../session";
 
 const FILTERS = {
-  all: { label: "Everything", test: () => true },
-  pending: { label: "Needs my decision", test: (pr: PullRequest) => pr.pending_high + pr.pending_medium + pr.pending_low > 0 },
-  review: { label: "New review", test: (pr: PullRequest) => pr.new_review > 0 },
-  activity: { label: "New activity", test: (pr: PullRequest) => pr.new_activity > 0 },
-  approved: { label: "Approved", test: (pr: PullRequest) => pr.approved_by.length > 0 && !pr.merged },
-  changes: { label: "Changes requested", test: (pr: PullRequest) => pr.changes_requested_by.length > 0 },
-  merged: { label: "Merged", test: (pr: PullRequest) => !!pr.merged },
+  all: "Everything",
+  pending: "Needs my decision",
+  review: "New review",
+  activity: "New activity",
+  approved: "Approved",
+  changes: "Changes requested",
+  merged: "Merged",
 };
-type FilterKey = keyof typeof FILTERS;
+
+interface InboxPage {
+  items: PullRequest[];
+  authors: { author: string; count: number }[];
+  page: number;
+  has_next: boolean;
+}
 
 // The list's filters live in the URL. The last set is remembered so that leaving the
 // page (to open a PR, or via the sidebar) and coming back restores them.
@@ -39,7 +45,15 @@ export default function PullRequests() {
   const state = params.get("state") ?? "open";
   const query = params.get("q") ?? "";
   const author = params.get("author") ?? "";
-  const filter = (params.get("filter") ?? "all") as FilterKey;
+  const filter = params.get("filter") ?? "all";
+  const reviewStatus = params.get("review_status") ?? "";
+  const sort = params.get("sort") ?? "updated";
+  const page = Math.max(1, Math.min(100000, Number.parseInt(params.get("page") ?? "1", 10) || 1));
+  const [search, setSearch] = useState(query);
+  useEffect(() => {
+    const timer = setTimeout(() => setSearch(query), 250);
+    return () => clearTimeout(timer);
+  }, [query]);
 
   // Restore the saved filters when the page is opened without any.
   const restored = useRef(false);
@@ -61,46 +75,47 @@ export default function PullRequests() {
 
   const session = useSession();
   const { data: repos } = useApi<Repo[]>(withProject("/repos", session.projectId), 0, true);
-  const path = withProject(`/prs?state=${state}${repoId ? `&repo_id=${repoId}` : ""}`, session.projectId);
-  const { data: prs, error } = useApi<PullRequest[]>(path, 5000, true);
+  const inbox = new URLSearchParams({ state, page: String(page), q: search, author, filter, sort });
+  if (repoId) inbox.set("repo_id", repoId);
+  if (reviewStatus) inbox.set("review_status", reviewStatus);
+  const path = withProject(`/prs?${inbox}`, session.projectId);
+  const { data: result, error } = useApi<InboxPage>(path, 5000);
   const me = session.me.auth_enabled ? session.me.user.github_login : session.me.service_github_user;
 
   const setParam = (key: string, value: string) => {
     const next = new URLSearchParams(params);
+    if (key !== "page") next.delete("page");
     if (value) next.set(key, value);
     else next.delete(key);
     setParams(next, { replace: true });
   };
 
-  const authors = useMemo(() => {
-    const counts = new Map<string, number>();
-    prs?.forEach((pr) => pr.author && counts.set(pr.author, (counts.get(pr.author) ?? 0) + 1));
-    return [...counts.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
-  }, [prs]);
+  const previousProject = useRef(session.projectId);
+  useEffect(() => {
+    if (previousProject.current !== session.projectId) {
+      previousProject.current = session.projectId;
+      if (params.has("page")) {
+        const next = new URLSearchParams(params);
+        next.delete("page");
+        setParams(next, { replace: true });
+      }
+    }
+  }, [session.projectId, params, setParams]);
 
-  const visible = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return (prs ?? []).filter((pr) => {
-      if (!(FILTERS[filter] ?? FILTERS.all).test(pr)) return false;
-      if (author && pr.author !== author) return false;
-      if (!q) return true;
-      return `${pr.title} ${pr.full_name} #${pr.number} ${pr.author}`.toLowerCase().includes(q);
-    });
-  }, [prs, query, filter, author]);
-
+  const authors = result?.authors ?? [];
   const filtered = params.toString() !== "";
 
   return (
     <>
-      <PageHeader title="Pull requests" description="Every pull request in your watched repositories, with Claude's review status." />
+      <PageHeader title="Pull requests" description="Every pull request in your watched repositories, with their review status." />
       {error && <ErrorBanner>{error}</ErrorBanner>}
 
       <div className="mb-4 flex flex-wrap items-center gap-2">
         <div className="relative min-w-56 flex-1">
           <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted" />
-          <input className={cx(inputClass, "pl-9")} placeholder="Search title, repo, author…" value={query} onChange={(e) => setParam("q", e.target.value)} />
+          <input className={cx(inputClass, "pl-9")} aria-label="Search pull requests" maxLength={200} placeholder="Search title, repo, author…" value={query} onChange={(e) => setParam("q", e.target.value)} />
         </div>
-        <select className={cx(inputClass, "!w-auto")} value={repoId} onChange={(e) => setParam("repo", e.target.value)}>
+        <select className={cx(inputClass, "!w-auto")} aria-label="Repository" value={repoId} onChange={(e) => setParam("repo", e.target.value)}>
           <option value="">All repositories</option>
           {repos?.map((r) => (
             <option key={r.id} value={r.id}>
@@ -108,10 +123,10 @@ export default function PullRequests() {
             </option>
           ))}
         </select>
-        <select className={cx(inputClass, "!w-auto")} value={author} onChange={(e) => setParam("author", e.target.value)}>
+        <select className={cx(inputClass, "!w-auto")} aria-label="Author" value={author} onChange={(e) => setParam("author", e.target.value)}>
           <option value="">All authors</option>
-          {author && !authors.some(([a]) => a === author) && <option value={author}>{author}</option>}
-          {authors.map(([a, n]) => (
+          {author && !authors.some((entry) => entry.author === author) && <option value={author}>{author}</option>}
+          {authors.map(({ author: a, count: n }) => (
             <option key={a} value={a}>
               {a}
               {me && a.toLowerCase() === me.toLowerCase() ? " (you)" : ""} · {n}
@@ -129,12 +144,25 @@ export default function PullRequests() {
             </button>
           ))}
         </div>
-        <select className={cx(inputClass, "!w-auto")} value={filter} onChange={(e) => setParam("filter", e.target.value === "all" ? "" : e.target.value)}>
-          {Object.entries(FILTERS).map(([key, f]) => (
+        <select className={cx(inputClass, "!w-auto")} aria-label="Finding and activity filter" value={filter} onChange={(e) => setParam("filter", e.target.value === "all" ? "" : e.target.value)}>
+          {Object.entries(FILTERS).map(([key, label]) => (
             <option key={key} value={key}>
-              {f.label}
+              {label}
             </option>
           ))}
+        </select>
+        <select aria-label="Review status" className={cx(inputClass, "!w-auto")} value={reviewStatus}
+          onChange={(event) => setParam("review_status", event.target.value)}>
+          <option value="">All review states</option>
+          {["new", "queued", "reviewing", "done", "failed", "skipped"].map((status) => (
+            <option key={status} value={status}>{status[0].toUpperCase() + status.slice(1)}</option>
+          ))}
+        </select>
+        <select aria-label="Sort pull requests" className={cx(inputClass, "!w-auto")} value={sort}
+          onChange={(event) => setParam("sort", event.target.value === "updated" ? "" : event.target.value)}>
+          <option value="updated">Recently updated</option>
+          <option value="oldest">Oldest update</option>
+          <option value="title">Title</option>
         </select>
         {filtered && (
           <button onClick={() => setParams(new URLSearchParams(), { replace: true })} className="inline-flex h-9 items-center gap-1 rounded-lg px-2.5 text-sm text-muted hover:bg-subtle hover:text-fg">
@@ -144,15 +172,15 @@ export default function PullRequests() {
       </div>
 
       <Card>
-        {!prs ? (
+        {!result ? (
           <LoadingBlock />
-        ) : visible.length === 0 ? (
+        ) : result.items.length === 0 ? (
           <EmptyState icon={<GitPullRequest className="size-5" />} title="No pull requests">
-            {prs.length ? "Nothing matches these filters." : "When someone opens a pull request in a watched repository, it appears here."}
+            {filtered ? "Nothing matches these filters." : "When someone opens a pull request in a watched repository, it appears here."}
           </EmptyState>
         ) : (
           <ul className="divide-y divide-border">
-            {visible.map((pr) => (
+            {result.items.map((pr) => (
               <li key={pr.id} className="relative">
                 {!!pr.new_review && <span className="absolute top-0 bottom-0 left-0 w-0.5 bg-accent" />}
                 <Link
@@ -167,7 +195,7 @@ export default function PullRequests() {
                       <PrStateChips pr={pr} />
                     </div>
                     <div className="mt-1 flex min-w-0 items-center gap-2 text-xs text-muted">
-                      <AuthorChip login={pr.author} me={me} />
+                      {pr.provider && pr.provider !== "github" ? <span>{pr.author}</span> : <AuthorChip login={pr.author} me={me} />}
                       <span className="truncate">
                         {pr.full_name} #{pr.number} · {pr.head_ref} → {pr.base_ref} · updated {timeAgo(pr.updated_at)}
                       </span>
@@ -183,6 +211,17 @@ export default function PullRequests() {
           </ul>
         )}
       </Card>
+      {result?.page === page && (page > 1 || result.has_next) && (
+        <nav aria-label="Pull request pages" className="mt-4 flex items-center justify-between gap-2">
+          <Button size="sm" disabled={page === 1} onClick={() => setParam("page", page === 2 ? "" : String(page - 1))}>
+            Previous
+          </Button>
+          <span className="text-sm text-muted" aria-live="polite">Page {page}</span>
+          <Button size="sm" disabled={!result.has_next} onClick={() => setParam("page", String(page + 1))}>
+            Next
+          </Button>
+        </nav>
+      )}
     </>
   );
 }

@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field
 
 from . import access, auth, config, db
 from .access import ROLES, User, audit, in_list, require, require_admin
+from .review_rules import ReviewRules, for_api
 from .service import now, service
 
 router = APIRouter(prefix="/api")
@@ -35,7 +36,7 @@ def _project_out(user: User, p: dict) -> dict:
         {"id": p["id"]},
     )
     return {
-        **p,
+        **for_api(p),
         **counts,
         "role": access.role_in(user, p),
         "permissions": access.permissions(user, p),
@@ -60,6 +61,7 @@ class UpdateProject(BaseModel):
     model: str | None = Field(default=None, max_length=100)
     effort: Effort | None = None
     review_drafts: bool | None = None
+    review_rules: ReviewRules | None = None
 
 
 @router.get("/projects")
@@ -74,7 +76,8 @@ def create_project(request: Request, body: NewProject):
     require_admin(user)
     try:
         project_id = db.execute(
-            "INSERT INTO projects (name, description, created_at) VALUES (?, ?, ?)",
+            "INSERT INTO projects (name, description, created_at, mcp_scope) "
+            "VALUES (?, ?, ?, lower(hex(randomblob(16))))",
             (body.name.strip(), body.description.strip(), now()),
         )
     except sqlite3.IntegrityError:
@@ -98,6 +101,8 @@ def update_project(request: Request, project_id: int, body: UpdateProject):
     if not changes:
         return _project_out(user, db.row("SELECT * FROM projects WHERE id = ?", (project_id,)))
     values = {k: int(v) if isinstance(v, bool) else v for k, v in changes.items()}
+    if body.review_rules is not None:
+        values["review_rules"] = body.review_rules.model_dump_json()
     if isinstance(values.get("name"), str):
         values["name"] = values["name"].strip()
     try:
@@ -107,7 +112,8 @@ def update_project(request: Request, project_id: int, body: UpdateProject):
         )
     except sqlite3.IntegrityError:
         raise HTTPException(409, f"There's already a project called {values.get('name')}")
-    audit(user, "project.update", project_id=project_id, detail=changes)
+    audit(user, "project.update", project_id=project_id,
+          detail={k: True if k == "review_rules" else v for k, v in changes.items()})
     if changes.get("paused") is False or changes.get("auto_review"):
         service.poll_now.set()
     return _project_out(user, db.row("SELECT * FROM projects WHERE id = ?", (project_id,)))

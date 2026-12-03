@@ -1,7 +1,7 @@
 {
   "name": "pr-review-desk",
-  "version": "0.1.3",
-  "description": "AI code review for GitHub pull requests with Claude Code. You approve every comment before it's posted. Self-hosted and open source.",
+  "version": "0.2.0",
+  "description": "Self-hosted AI code review for GitHub, GitLab.com, and Bitbucket Cloud, with human approval for GitHub writes.",
   "license": "MIT",
   "author": "Nishad CP",
   "homepage": "https://nishadcptn.github.io/pr-review-desk/",

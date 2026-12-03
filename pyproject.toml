@@ -1,6 +1,6 @@
 [project]
 name = "pr-reviewer"
-version = "0.1.3"
+version = "0.2.0"
 description = "Watches GitHub repos, reviews new PRs with Claude Code, and posts findings only after you approve them."
 readme = "README.md"
 license = "MIT"

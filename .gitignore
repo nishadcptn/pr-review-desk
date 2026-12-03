@@ -6,3 +6,6 @@ frontend/dist/
 .env
 data-*/
 docker-compose.override.yml
+
+frontend/playwright-report/
+frontend/test-results/

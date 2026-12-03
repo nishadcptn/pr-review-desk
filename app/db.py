@@ -53,6 +53,52 @@ CREATE TABLE IF NOT EXISTS reviews (
     finished_at     TEXT
 );
 
+CREATE TABLE IF NOT EXISTS fix_proposals (
+    id             TEXT PRIMARY KEY,
+    pr_id          INTEGER NOT NULL REFERENCES pull_requests(id) ON DELETE CASCADE,
+    project_id     INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    head_sha       TEXT NOT NULL,
+    original_tree  TEXT NOT NULL,
+    patch          TEXT NOT NULL,
+    edits          TEXT NOT NULL,
+    branch         TEXT NOT NULL,
+    prepared_sha   TEXT,
+    applied_sha    TEXT,
+    rollback_sha   TEXT,
+    rolled_back    INTEGER NOT NULL DEFAULT 0,
+    created_at     TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_fix_proposals_pr ON fix_proposals(pr_id, project_id, created_at);
+
+CREATE TABLE IF NOT EXISTS review_paths (
+    review_id  INTEGER NOT NULL REFERENCES reviews(id) ON DELETE CASCADE,
+    path       TEXT NOT NULL,
+    PRIMARY KEY (review_id, path)
+);
+
+CREATE TABLE IF NOT EXISTS ai_usage (
+    id           INTEGER PRIMARY KEY,
+    day          TEXT NOT NULL,
+    provider     TEXT NOT NULL,
+    operation    TEXT NOT NULL,
+    status       TEXT NOT NULL,
+    duration_ms  INTEGER,
+    cost_usd     REAL
+);
+CREATE INDEX IF NOT EXISTS idx_ai_usage_day ON ai_usage(day);
+
+CREATE TABLE IF NOT EXISTS pr_chat_turns (
+    id          INTEGER PRIMARY KEY,
+    pr_id       INTEGER NOT NULL REFERENCES pull_requests(id) ON DELETE CASCADE,
+    project_id  INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    user_id     INTEGER REFERENCES users(id) ON DELETE CASCADE,
+    head_sha    TEXT NOT NULL,
+    question    TEXT NOT NULL,
+    answer      TEXT NOT NULL,
+    created_at  TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_pr_chat_scope ON pr_chat_turns(pr_id, project_id, user_id, id);
+
 CREATE TABLE IF NOT EXISTS findings (
     id              INTEGER PRIMARY KEY,
     pr_id           INTEGER NOT NULL REFERENCES pull_requests(id) ON DELETE CASCADE,
@@ -75,6 +121,27 @@ CREATE TABLE IF NOT EXISTS findings (
     created_at      TEXT NOT NULL,
     decided_at      TEXT
 );
+
+-- A committed claim protects against duplicate external posts across workers and restarts.
+CREATE TABLE IF NOT EXISTS finding_posts (
+    finding_id      INTEGER PRIMARY KEY REFERENCES findings(id) ON DELETE CASCADE,
+    marker          TEXT NOT NULL,
+    body            TEXT NOT NULL,
+    edited          INTEGER NOT NULL,
+    decided_by      TEXT,
+    posted_as       TEXT
+);
+
+CREATE TABLE IF NOT EXISTS finding_feedback (
+    id          INTEGER PRIMARY KEY,
+    finding_id  INTEGER NOT NULL REFERENCES findings(id) ON DELETE CASCADE,
+    project_id  INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    decision    TEXT NOT NULL CHECK (decision IN ('accepted', 'rejected', 'dismissed', 'restored')),
+    reason      TEXT,
+    created_at  TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_feedback_project ON finding_feedback(project_id, id);
+CREATE INDEX IF NOT EXISTS idx_feedback_finding ON finding_feedback(finding_id, project_id, id);
 
 CREATE INDEX IF NOT EXISTS idx_findings_pr ON findings(pr_id, status);
 CREATE INDEX IF NOT EXISTS idx_reviews_pr ON reviews(pr_id);
@@ -198,6 +265,7 @@ CREATE INDEX IF NOT EXISTS idx_audit_at ON audit_log(at);
 # Columns added after the first release. init() adds any that an existing database lacks.
 ADDED_COLUMNS = {
     "pull_requests": {
+        "review_retries": "INTEGER NOT NULL DEFAULT 0",
         "review_decision": "TEXT",          # APPROVED | CHANGES_REQUESTED | REVIEW_REQUIRED | NULL
         "approved_by": "TEXT",              # JSON list of logins whose latest review approves
         "changes_requested_by": "TEXT",     # JSON list of logins whose latest review requests changes
@@ -211,14 +279,26 @@ ADDED_COLUMNS = {
         # activity counts as new for people who haven't opened the PR yet.
         "last_viewed_at": "TEXT",
     },
+    "projects": {"review_rules": "TEXT", "mcp_scope": "TEXT"},
     "repos": {
+        "provider": "TEXT NOT NULL DEFAULT 'github'",
+        "review_rules": "TEXT",
         "project_id": "INTEGER REFERENCES projects(id)",
     },
+    "finding_posts": {"project_id": "INTEGER REFERENCES projects(id) ON DELETE SET NULL"},
     "findings": {
+        "lifecycle": "TEXT",
+        "previous_finding_id": "INTEGER REFERENCES findings(id) ON DELETE SET NULL",
         "decided_by": "TEXT",               # who posted or declined it
         "posted_as": "TEXT",                # the GitHub account it was posted from
     },
     "reviews": {
+        "impact": "TEXT",
+        "jira_assessment": "TEXT",
+        "qa_plan": "TEXT",
+        "verification": "TEXT",
+        "lease_owner": "TEXT",
+        "lease_until": "INTEGER",
         "claude_auth": "TEXT",              # login | api_key
     },
 }
@@ -264,7 +344,16 @@ def init() -> None:
                     if name == "last_viewed_at":
                         # Activity from before this feature existed doesn't count as new.
                         conn.execute(f"UPDATE {table} SET last_viewed_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now')")
+        # Older databases can lack optional display columns.
+        columns = {row["name"] for row in conn.execute("PRAGMA table_info(pull_requests)")}
+        if {"repo_id", "state", "updated_at"} <= columns:
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_pr_inbox ON pull_requests(repo_id, state, updated_at, id)"
+            )
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_reviews_lease ON reviews(status, lease_until)")
         _migrate(conn)
+        conn.execute("UPDATE projects SET mcp_scope = lower(hex(randomblob(16))) WHERE mcp_scope IS NULL")
+        conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_projects_mcp_scope ON projects(mcp_scope)")
 
 
 def _migrate(conn: sqlite3.Connection) -> None:

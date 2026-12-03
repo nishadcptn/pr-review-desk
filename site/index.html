@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>PR Review Desk: AI code review for GitHub pull requests, with Claude Code</title>
-  <meta name="description" content="PR Review Desk watches your GitHub repositories, has Claude Code review every new pull request, and shows the findings in a dashboard. Nothing is posted until you approve it. Free, open source and self-hosted: npx pr-review-desk.">
+  <title>PR Review Desk: Self-hosted AI code review</title>
+  <meta name="description" content="PR Review Desk reviews pull requests from GitHub, GitLab.com, and Bitbucket Cloud and shows the findings in a self-hosted dashboard. Nothing is posted until you approve it. Free, open source and self-hosted: npx pr-review-desk.">
   <meta name="keywords" content="AI code review, GitHub pull requests, Claude Code, code review bot, self-hosted, open source, pull request review">
   <link rel="canonical" href="https://nishadcptn.github.io/pr-review-desk/">
   <meta name="theme-color" content="#000000">
@@ -12,13 +12,13 @@
 
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="PR Review Desk">
-  <meta property="og:title" content="PR Review Desk: Claude Code reviews your pull requests. You decide what gets posted.">
-  <meta property="og:description" content="Open-source, self-hosted AI code review for GitHub. Every finding waits for your approval. Run it with npx pr-review-desk.">
+  <meta property="og:title" content="PR Review Desk: AI reviews your pull requests. You decide what reaches GitHub.">
+  <meta property="og:description" content="Open-source, self-hosted AI code review for GitHub, GitLab.com, and Bitbucket Cloud. Every finding waits for your approval. Run it with npx pr-review-desk.">
   <meta property="og:url" content="https://nishadcptn.github.io/pr-review-desk/">
   <meta property="og:image" content="https://nishadcptn.github.io/pr-review-desk/og.png">
   <meta property="og:image:width" content="1280">
   <meta property="og:image:height" content="640">
-  <meta property="og:image:alt" content="PR Review Desk: Claude Code reviews your pull requests. You decide what gets posted.">
+  <meta property="og:image:alt" content="PR Review Desk: AI reviews your pull requests. You decide what reaches GitHub.">
   <meta name="twitter:card" content="summary_large_image">
 
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
@@ -31,7 +31,7 @@
     "@context": "https://schema.org",
     "@type": "SoftwareApplication",
     "name": "PR Review Desk",
-    "description": "Watches your GitHub repositories, has Claude Code review every new pull request, and shows the findings in a dashboard. Nothing is posted until you approve it.",
+    "description": "Reviews pull requests from GitHub, GitLab.com, and Bitbucket Cloud in a self-hosted dashboard. Nothing is posted until you approve it.",
     "applicationCategory": "DeveloperApplication",
     "operatingSystem": "Linux, macOS",
     "license": "https://opensource.org/licenses/MIT",
@@ -172,8 +172,8 @@
 
   <main>
     <div class="wrap hero">
-      <h1>Claude Code reviews your pull requests. You decide what gets posted.</h1>
-      <p>PR Review Desk watches your GitHub repositories, has Claude Code review every new pull request, and shows the findings in a dashboard. Nothing reaches GitHub until you accept, edit or decline it. Free, open source, and running on your own machine.</p>
+      <h1>AI reviews your pull requests. You decide what reaches GitHub.</h1>
+      <p>PR Review Desk reviews pull requests from GitHub, GitLab.com, and Bitbucket Cloud and shows the findings in a self-hosted dashboard. Review and edit findings before you approve posting them to GitHub. Free, open source, and running on your own machine.</p>
       <div class="actions">
         <div class="cmd"><code>npx pr-review-desk</code><button type="button" id="copy" aria-label="Copy the command">Copy</button></div>
         <a class="btn" href="https://github.com/nishadcptn/pr-review-desk">
@@ -228,8 +228,13 @@
           <div><h3>Projects</h3><p>Group repositories, each with its own dashboard. Pause a project, review only on request, or use a different model.</p></div>
           <div><h3>Teams, if you want them</h3><p>Sign in with Auth0, Google, GitHub or any OpenID Connect provider. Roles per project, and an audit log of who did what.</p></div>
           <div><h3>Posts as the right person</h3><p>People who connect GitHub post comments and approvals as themselves. Otherwise a service account posts, crediting them by name.</p></div>
-          <div><h3>Subscription or API key</h3><p>Reviews use your Claude Code login, an Anthropic API key, or the login with the key as a fallback when you hit a usage limit.</p></div>
+          <div><h3>Choose a review provider</h3><p>Use Claude Code, a Codex model through the OpenAI API, Gemini, or a locally installed Ollama model.</p></div>
+          <div><h3>Review changes in context</h3><p>Search the paginated inbox, browse diffs with inline findings, and see potential impact, overlapping PRs, and proposed QA checks.</p></div>
+          <div><h3>Configure reviews for each project</h3><p>Set project and repository rules, track findings across commits, and use feedback to prioritize pending findings. Enable PR chat, Jira criteria, or independent verification when needed.</p></div>
+          <div><h3>Manage usage and integrations</h3><p>Configure review workers, daily AI budgets, and read-only MCP access. GitLab.com and Bitbucket Cloud support diff reviews and local finding triage.</p></div>
+          <div><h3>Preview fixes before approval</h3><p>Combine compatible suggestions into a multi-file diff. An approved proposal creates a separate GitHub branch.</p></div>
         </div>
+        <p><a href="https://github.com/nishadcptn/pr-review-desk#roadmap-v1-settings">Browse the new settings</a> · <a href="https://github.com/nishadcptn/pr-review-desk/blob/main/docs/server.md">Server configuration</a> · <a href="https://github.com/nishadcptn/pr-review-desk/blob/main/docs/ROADMAP_V1_RELEASE.md">0.2.0 release and upgrade notes</a></p>
       </div>
     </section>
 
@@ -259,9 +264,9 @@
         <h2>Safe by default</h2>
         <p>It runs with your credentials, so it's careful with them.</p>
         <ul class="plain">
-          <li><strong>Nothing is posted without a click.</strong> Comments and approvals only go to GitHub when someone presses a button.</li>
+          <li><strong>GitHub writes require approval.</strong> Comments, PR approvals, and fix-branch changes require a person’s confirmation.</li>
           <li><strong>Claude reviews read-only.</strong> No shell, no file edits, no web access, no MCP servers. The PR's own Claude settings and hooks are ignored, and its code is treated as untrusted data.</li>
-          <li><strong>Your code stays with you.</strong> Everything is stored on your machine. Code is only sent to Anthropic by Claude Code during a review, under your own account.</li>
+          <li><strong>You choose where review data goes.</strong> The app stores its database locally. Hosted reviews send context to Anthropic, OpenAI, or Google, depending on your provider. Use local Ollama for local model processing. Jira Cloud receives ticket lookups when configured. <a href="https://github.com/nishadcptn/pr-review-desk#data-and-privacy">See what each integration shares</a>.</li>
           <li><strong>Local means local.</strong> Without sign-in it only listens on your machine, and other web pages can't use it.</li>
         </ul>
       </div>

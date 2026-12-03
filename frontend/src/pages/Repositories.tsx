@@ -1,3 +1,4 @@
+import { ReviewRulesEditor } from "../components/ReviewRulesEditor";
 import { useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 import { CircleAlert, ExternalLink, FolderGit2, Plus, Trash2 } from "lucide-react";
@@ -10,6 +11,7 @@ export default function Repositories() {
   const { me, projectId, can } = useSession();
   const { data: repos, error, reload } = useApi<Repo[]>(withProject("/repos", projectId), 8000, true);
   const [adding, setAdding] = useState(false);
+  const [editingRules, setEditingRules] = useState<Repo | null>(null);
   const toast = useToast();
   const manageable = me.projects.filter((p) => p.permissions.includes("manage"));
   const showProject = projectId == null && me.projects.length > 1;
@@ -49,7 +51,7 @@ export default function Repositories() {
     <>
       <PageHeader
         title="Repositories"
-        description={`Repositories checked for new pull requests. Nothing is installed in them; access uses ${me.auth_enabled ? "the service's" : "your"} gh login.`}
+        description={`Repositories checked for new pull requests. Access uses the configured source-control credentials.`}
         actions={
           manageable.length > 0 && (
             <Button variant="primary" icon={<Plus className="size-4" />} onClick={() => setAdding(true)}>
@@ -91,7 +93,7 @@ export default function Repositories() {
                         <Link to={`/pulls?repo=${repo.id}`} className="font-medium hover:text-accent">
                           {repo.full_name}
                         </Link>
-                        <a href={`https://github.com/${repo.full_name}`} target="_blank" rel="noreferrer" className="text-muted hover:text-fg" aria-label="Open on GitHub">
+                        <a href={repo.provider && repo.provider !== "github" ? `https://${repo.full_name}` : `https://github.com/${repo.full_name}`} target="_blank" rel="noreferrer" className="text-muted hover:text-fg" aria-label="Open repository">
                           <ExternalLink className="size-3.5" />
                         </a>
                       </div>
@@ -133,9 +135,12 @@ export default function Repositories() {
                     </td>
                     <td className="px-5 py-3.5 text-right">
                       {canManage && (
-                        <Button variant="ghost" size="sm" onClick={() => remove(repo)} aria-label={`Remove ${repo.full_name}`}>
-                          <Trash2 className="size-4" />
-                        </Button>
+                        <div className="flex justify-end gap-1">
+                          <Button size="sm" onClick={() => setEditingRules(repo)}>Review rules</Button>
+                          <Button variant="ghost" size="sm" onClick={() => remove(repo)} aria-label={`Remove ${repo.full_name}`}>
+                            <Trash2 className="size-4" />
+                          </Button>
+                        </div>
                       )}
                     </td>
                   </tr>
@@ -146,6 +151,12 @@ export default function Repositories() {
           </div>
         )}
       </Card>
+      {editingRules && (
+        <Modal open onClose={() => setEditingRules(null)} title={`Review rules for ${editingRules.full_name}`}>
+          <ReviewRulesEditor endpoint={`/repos/${editingRules.id}`} initial={editingRules.review_rules}
+            onSaved={() => { setEditingRules(null); reload(); toast("success", "Review rules saved"); }} />
+        </Modal>
+      )}
       <AddRepoModal
         open={adding}
         onClose={() => setAdding(false)}
@@ -189,7 +200,7 @@ function AddRepoModal({
     <Modal open={open} onClose={onClose} title="Add repository">
       <form onSubmit={submit} className="space-y-4">
         {error && <ErrorBanner>{error}</ErrorBanner>}
-        <Field label="Repository" hint="owner/repo or a github.com URL">
+        <Field label="Repository" hint="owner/repo or a GitHub, GitLab, or Bitbucket Cloud URL">
           <input autoFocus className={inputClass} placeholder="octocat/hello-world" value={repo} onChange={(e) => setRepo(e.target.value)} />
         </Field>
         {projects.length > 1 && (

@@ -21,6 +21,14 @@ export interface AuthConfig {
   github_connect: boolean;
 }
 
+export type ReviewCategory = "bug" | "security" | "performance" | "error-handling" | "maintainability" | "testing" | "other";
+
+export interface ReviewRules {
+  instructions: string;
+  minimum_severity: Severity | null;
+  categories: ReviewCategory[] | null;
+}
+
 export interface Project {
   id: number;
   name: string;
@@ -32,6 +40,7 @@ export interface Project {
   model: string | null;
   effort: string | null;
   review_drafts: number | null;
+  review_rules: ReviewRules;
   created_at: string;
   repos: number;
   open_prs: number;
@@ -80,11 +89,15 @@ export interface AuditEntry {
   detail: Record<string, unknown> | null;
 }
 
+export type SourceProvider = "github" | "gitlab" | "bitbucket";
+
 export interface Repo {
+  provider?: SourceProvider;
   id: number;
   project_id: number;
   project_name: string;
   full_name: string;
+  review_rules: ReviewRules;
   enabled: number;
   review_existing: number;
   added_at: string;
@@ -104,6 +117,7 @@ export interface PendingCounts {
 }
 
 export interface PullRequest extends PendingCounts {
+  provider?: SourceProvider;
   id: number;
   repo_id: number;
   project_id: number;
@@ -167,6 +181,9 @@ export interface Finding {
   suggestion: string | null;
   in_diff: number;
   status: FindingStatus;
+  lifecycle?: "new" | "persistent" | "resolved" | null;
+  previous_finding_id?: number | null;
+  feedback_decision?: "accepted" | "rejected" | "dismissed" | "restored" | null;
   posted_body: string | null;
   comment_url: string | null;
   error: string | null;
@@ -177,8 +194,33 @@ export interface Finding {
   draft_comment: string | null;
 }
 
+export interface ReviewImpact {
+  file_count: number;
+  component_count: number;
+  components: { name: string; files: number }[];
+  signals: { label: string; paths: string[] }[];
+}
+
+export interface JiraAssessment {
+  issues: { key: string; criteria: string; status: "available" | "missing" | "unavailable" }[];
+  assessment: string | null;
+}
+
+export interface QaCheck {
+  category: string;
+  scenario: string;
+  setup?: string;
+  steps?: string[];
+  expected: string;
+  paths: string[];
+}
+
 export interface Review {
   id: number;
+  impact?: ReviewImpact | null;
+  jira_assessment?: JiraAssessment | null;
+  qa_plan?: QaCheck[] | null;
+  verification?: { status: "done" | "unavailable" | "skipped_large_diff"; checked: number; withheld: number } | null;
   pr_id: number;
   head_sha: string | null;
   status: "running" | "done" | "failed";

@@ -3,12 +3,15 @@ import { Link, useParams } from "react-router-dom";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { ArrowLeft, Check, CircleAlert, CircleCheck, ExternalLink, FileCode, GitBranch, Inbox, MessageSquare, Pencil, RefreshCw, Sparkles, Undo2, X } from "lucide-react";
-import { api, useApi, type Activity, type Finding, type FindingStatus, type Permission, type PullRequest, type Review, type Severity } from "../api";
+import { api, useApi, type Activity, type Finding, type FindingStatus, type JiraAssessment, type Permission, type PullRequest, type QaCheck, type Review, type ReviewImpact, type Severity } from "../api";
 import { AuthorChip, Badge, Button, Card, EmptyState, ErrorBanner, LoadingBlock, Modal, ReviewStatusBadge, SeverityBadge, cx, useToast } from "../components/ui";
 import { formatCost, formatDuration, shortSha, timeAgo } from "../format";
 import { NewReviewBadge, PrIcon, pullsLink } from "./PullRequests";
 import { ActivityItem, PrStateChips } from "../components/activity";
 import { useSession } from "../session";
+import { FixProposals } from "../components/FixProposals";
+import { PullRequestChat } from "../components/PullRequestChat";
+import { PullRequestDiff } from "../components/PullRequestDiff";
 
 interface Detail {
   pr: PullRequest;
@@ -17,6 +20,9 @@ interface Detail {
   activity: Activity[];
   project: { id: number; name: string; require_own_github: boolean };
   permissions: Permission[];
+  chat_enabled?: boolean;
+  fix_proposals_enabled?: boolean;
+  related_pull_requests?: { id: number; number: number; title: string; overlap_count: number; paths: string[]; dependency_paths?: string[] }[];
 }
 
 const TABS: { key: FindingStatus; label: string }[] = [
@@ -61,6 +67,7 @@ export default function PullRequestDetail() {
   if (!data) return <LoadingBlock />;
 
   const { pr, reviews } = data;
+  const hostLabel = pr.provider === "gitlab" ? "GitLab" : pr.provider === "bitbucket" ? "Bitbucket" : "GitHub";
   const can = (p: Permission) => data.permissions.includes(p);
   const latest = reviews[0];
   const shown = data.findings.filter((f) => f.status === tab && (severity === "all" || f.severity === severity));
@@ -117,7 +124,7 @@ export default function PullRequestDetail() {
             </h1>
           </div>
           <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 pl-7 text-sm text-muted">
-            <AuthorChip login={pr.author} me={me} size="md" />
+            {hostLabel === "GitHub" ? <AuthorChip login={pr.author} me={me} size="md" /> : <span>{pr.author}</span>}
             <span>{pr.full_name}</span>
             <span className="inline-flex items-center gap-1">
               <GitBranch className="size-3.5" />
@@ -130,7 +137,7 @@ export default function PullRequestDetail() {
         </div>
         <div className="flex flex-wrap gap-2">
           <a href={pr.url} target="_blank" rel="noreferrer">
-            <Button icon={<ExternalLink className="size-4" />}>GitHub</Button>
+            <Button icon={<ExternalLink className="size-4" />}>{hostLabel}</Button>
           </a>
           {pr.state === "open" && can("triage") && (
             <Button icon={<RefreshCw className="size-4" />} onClick={requestReview} loading={requesting} disabled={busy}>
@@ -154,6 +161,28 @@ export default function PullRequestDetail() {
       <ApproveDialog open={approving} onClose={() => setApproving(false)} pr={pr} project={data.project} pending={counts.pending} onDone={reload} />
       <GitHubStatus pr={pr} pending={counts.pending} />
       <ReviewSummary pr={pr} latest={latest} />
+      {!!data.related_pull_requests?.length && (
+        <details className="mt-4 rounded-lg border border-border bg-panel p-4 text-sm">
+          <summary className="cursor-pointer font-medium">Overlapping pull requests</summary>
+          <p className="mt-2 text-muted">These open pull requests changed some of the same paths in their latest reviewed commits.</p>
+          <ul className="mt-2 space-y-2">
+            {data.related_pull_requests.map((related) => (
+              <li key={related.id}>
+                <Link className="text-accent hover:underline" to={`/pulls/${related.id}`}>
+                  #{related.number} {related.title}
+                </Link>
+                <p className="break-words text-xs text-muted">
+                  {related.overlap_count} {related.overlap_count === 1 ? "shared path" : "shared paths"} · {related.paths.join(", ")}
+                  {!!related.dependency_paths?.length && ` · Shared dependency files: ${related.dependency_paths.join(", ")}`}
+                </p>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+      <PullRequestDiff key={pr.id} pr={pr} findings={data.findings} />
+      {data.chat_enabled && <PullRequestChat key={`chat-${pr.id}`} prId={pr.id} headSha={pr.head_sha} />}
+      {data.fix_proposals_enabled && <FixProposals key={`fix-${pr.id}`} pr={pr} findings={data.findings} />}
 
       <div className="mt-8 mb-3 flex flex-wrap items-center justify-between gap-3">
         <div className="flex gap-1 border-b border-border">
@@ -237,7 +266,7 @@ function ReviewSummary({ pr, latest }: { pr: PullRequest; latest: Review | undef
         </div>
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-muted">
-            <span className="font-medium text-fg">Claude's review</span>
+            <span className="font-medium text-fg">AI review estimate</span>
             {latest.head_sha && <span>at <code className="font-mono">{shortSha(latest.head_sha)}</code></span>}
             {latest.status === "running" ? <span>in progress…</span> : <span>{timeAgo(latest.finished_at)}</span>}
             {latest.duration_ms != null && <span>{formatDuration(latest.duration_ms)}</span>}
@@ -246,10 +275,22 @@ function ReviewSummary({ pr, latest }: { pr: PullRequest; latest: Review | undef
           {latest.status === "failed" ? (
             <p className="mt-1.5 text-sm break-words text-high">{latest.error}</p>
           ) : latest.status === "running" ? (
-            <p className="mt-1.5 text-sm text-muted">Claude is reading the changes. Findings will appear here when it finishes.</p>
+            <p className="mt-1.5 text-sm text-muted">The review provider is reading the changes. Findings will appear here when it finishes.</p>
           ) : (
             <p className="prose-comment mt-1.5 text-sm leading-relaxed"><InlineCode text={latest.summary || "No summary."} /></p>
           )}
+          {latest.verification && (
+            <p className="mt-2 text-xs text-muted">
+              {latest.verification.status === "done"
+                ? `Verification checked ${latest.verification.checked} findings and withheld ${latest.verification.withheld}.`
+                : latest.verification.status === "skipped_large_diff"
+                  ? "Verification skipped because the diff exceeded its context limit."
+                  : "Independent verification unavailable. Original findings retained."}
+            </p>
+          )}
+          {latest.status === "done" && latest.impact && <ImpactSummary impact={latest.impact} />}
+          {latest.status === "done" && latest.jira_assessment && <JiraCriteria data={latest.jira_assessment} />}
+          {latest.status === "done" && latest.qa_plan && <QaPlan checks={latest.qa_plan} />}
           {pr.reviewed_sha && pr.head_sha !== pr.reviewed_sha && pr.state === "open" && (
             <p className="mt-2 text-[13px] text-medium">New commits were pushed after this review. A new review starts automatically.</p>
           )}
@@ -260,6 +301,101 @@ function ReviewSummary({ pr, latest }: { pr: PullRequest; latest: Review | undef
 }
 
 const APPROVE_PRESETS = ["Looks good to me!", "LGTM 🚀", "Looks good, thanks for the changes!"];
+
+function QaPlan({ checks }: { checks: QaCheck[] }) {
+  return (
+    <details className="mt-3 rounded-lg border border-border bg-subtle p-3 text-sm">
+      <summary className="cursor-pointer font-medium">Proposed QA test plan</summary>
+      <p className="mt-2 text-muted">These tests have not been run.</p>
+      {!checks.length && <p className="mt-2 text-muted">No concrete test scenarios were available for this review.</p>}
+      <ol className="mt-3 space-y-3">
+        {checks.map((check) => (
+          <li key={check.scenario} className="space-y-2 rounded-lg border border-border p-3 break-words">
+            <p className="text-xs text-muted">{check.category}</p>
+            <h3 className="font-medium">{check.scenario}</h3>
+            {check.setup && <p><strong className="font-medium">Setup</strong> — {check.setup}</p>}
+            {!!check.steps?.length && (
+              <ol className="list-decimal space-y-1 ps-5">
+                {check.steps.map((step, index) => <li key={index}>{step}</li>)}
+              </ol>
+            )}
+            <p>
+              <strong className="font-medium">
+                {check.category === "Needs confirmation" ? "What to confirm" : "Expected result"}
+              </strong> — {check.expected}
+            </p>
+            {!!check.paths.length && (
+              <details className="text-xs text-muted">
+                <summary className="cursor-pointer">Technical references</summary>
+                <ul className="mt-1 space-y-1">
+                  {check.paths.map((path) => <li key={path}><code>{path}</code></li>)}
+                </ul>
+              </details>
+            )}
+          </li>
+        ))}
+      </ol>
+    </details>
+  );
+}
+
+function JiraCriteria({ data }: { data: JiraAssessment }) {
+  return (
+    <details className="mt-3 rounded-lg border border-border bg-subtle p-3 text-sm">
+      <summary className="cursor-pointer font-medium">Jira acceptance criteria</summary>
+      <ul className="mt-3 space-y-3">
+        {data.issues.map((issue) => (
+          <li key={issue.key}>
+            <p className="font-medium">{issue.key}</p>
+            <p className="whitespace-pre-wrap break-words text-muted">
+              {issue.status === "available" ? issue.criteria :
+                issue.status === "missing" ? "No acceptance criteria found." : "Jira issue unavailable."}
+            </p>
+          </li>
+        ))}
+      </ul>
+      <div className="mt-3">
+        <p className="font-medium">AI assessment</p>
+        <p className="whitespace-pre-wrap break-words text-muted">{data.assessment || "No assessment available."}</p>
+      </div>
+    </details>
+  );
+}
+
+function ImpactSummary({ impact }: { impact: ReviewImpact }) {
+  if (!impact.file_count) return null;
+  return (
+    <details className="mt-3 rounded-lg border border-border bg-subtle p-3 text-sm">
+      <summary className="cursor-pointer font-medium">Change impact</summary>
+      <div className="mt-3 space-y-3">
+        <div>
+          <p className="font-medium">Changed areas from the diff</p>
+          <p className="text-muted">{impact.file_count} files across {impact.component_count} areas</p>
+          <ul className="mt-1 space-y-1">
+            {impact.components.map(({ name, files }) => (
+              <li key={name} className="break-words"><code className="font-mono text-xs">{name}</code> · {files}</li>
+            ))}
+          </ul>
+        </div>
+        {impact.signals.length > 0 && (
+          <div>
+            <p className="font-medium">Potential impact based on paths</p>
+            <ul className="mt-1 space-y-2">
+              {impact.signals.map(({ label, paths }) => (
+                <li key={label}>
+                  {label}
+                  <ul className="mt-0.5 space-y-0.5 text-muted">
+                    {paths.map((path) => <li key={path}><code className="break-all font-mono text-xs">{path}</code></li>)}
+                  </ul>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+      </div>
+    </details>
+  );
+}
 
 function ApproveDialog({
   open, onClose, pr, project, pending, onDone,
@@ -350,14 +486,15 @@ function FindingCard({
   const canTriage = permissions.includes("triage");
   const [editing, setEditing] = useState(false);
   const [text, setText] = useState(f.draft_comment ?? "");
-  const [busy, setBusy] = useState<"accept" | "decline" | "restore" | null>(null);
+  const [busy, setBusy] = useState<"accept" | "decline" | "dismiss" | "restore" | null>(null);
+  const [reason, setReason] = useState("");
   const toast = useToast();
 
-  const act = async (action: "accept" | "decline" | "restore", body?: unknown) => {
+  const act = async (action: "accept" | "decline" | "dismiss" | "restore", body?: unknown) => {
     setBusy(action);
     try {
-      await api(`/findings/${f.id}/${action}`, { method: "POST", body: body ?? {} });
-      toast("success", action === "accept" ? "Comment posted to GitHub" : action === "decline" ? "Finding declined" : "Moved back to Needs decision");
+      await api(`/findings/${f.id}/${action}`, { method: "POST", body: body ?? (reason && (action === "decline" || action === "dismiss") ? { reason } : {}) });
+      toast("success", action === "accept" ? "Comment posted to GitHub" : action === "decline" ? "Finding declined" : action === "dismiss" ? "Finding dismissed" : "Moved back to Needs decision");
       setEditing(false);
       onChange();
     } catch (e) {
@@ -369,7 +506,12 @@ function FindingCard({
   };
 
   const location = f.path ? `${f.path}${f.line ? `:${f.line}` : ""}` : null;
-  const fileUrl = f.path ? `https://github.com/${pr.full_name}/blob/${f.head_sha}/${f.path}${f.line ? `#L${f.line}` : ""}` : null;
+  const path = f.path?.split("/").map(encodeURIComponent).join("/");
+  const fileUrl = path ? (
+    pr.provider === "gitlab" ? `https://${pr.full_name}/-/blob/${f.head_sha}/${path}${f.line ? `#L${f.line}` : ""}` :
+      pr.provider === "bitbucket" ? `https://${pr.full_name}/src/${f.head_sha}/${path}${f.line ? `#lines-${f.line}` : ""}` :
+        `https://github.com/${pr.full_name}/blob/${f.head_sha}/${path}${f.line ? `#L${f.line}` : ""}`
+  ) : null;
 
   return (
     <Card className={cx("overflow-hidden", f.status === "outdated" && "opacity-70", isNew && "border-accent/50 ring-1 ring-accent/20")}>
@@ -392,7 +534,8 @@ function FindingCard({
           title={f.in_diff ? "Posted on the line in the PR's Files changed view" : "This line isn't in the diff, so it's posted as a PR comment that links to the line"}
         >
           <MessageSquare className="size-3.5" />
-          {f.in_diff ? "Inline comment" : "General PR comment"}
+          {pr.provider && pr.provider !== "github" ? (f.in_diff ? "Changed line" : "Review finding") :
+            f.in_diff ? "Inline comment" : "General PR comment"}
         </span>
       </div>
 
@@ -439,9 +582,24 @@ function FindingCard({
               </>
             ) : (
               <>
+                {canTriage && (
+                  <select aria-label="Feedback reason" className="h-8 rounded-md border border-border bg-panel px-2 text-[13px]"
+                    value={reason} disabled={!!busy} onChange={(event) => setReason(event.target.value)}>
+                    <option value="">Reason (optional)</option>
+                    <option value="incorrect">Incorrect finding</option>
+                    <option value="duplicate">Duplicate</option>
+                    <option value="out_of_scope">Out of scope</option>
+                    <option value="low_value">Low value</option>
+                  </select>
+                )}
                 <Button size="sm" variant="ghost" icon={<X className="size-4" />} loading={busy === "decline"} disabled={!!busy} onClick={() => act("decline")}>
                   Decline
                 </Button>
+                {canTriage && (
+                  <Button size="sm" variant="ghost" loading={busy === "dismiss"} disabled={!!busy} onClick={() => act("dismiss")}>
+                    Dismiss
+                  </Button>
+                )}
                 {canPost && (
                   <>
                     <Button size="sm" icon={<Pencil className="size-3.5" />} disabled={!!busy} onClick={() => { setText(f.draft_comment ?? ""); setEditing(true); }}>
@@ -474,10 +632,12 @@ function FindingMeta({ f }: { f: Finding }) {
   const text = {
     pending: `Found ${timeAgo(f.created_at)} at ${shortSha(f.head_sha)}`,
     posted: `Posted ${timeAgo(f.decided_at)}${f.decided_by ? ` by ${f.decided_by}` : ""}${f.posted_as ? ` as ${f.posted_as}` : ""}`,
-    declined: `Declined ${timeAgo(f.decided_at)}${f.decided_by ? ` by ${f.decided_by}` : ""}`,
-    outdated: `Replaced by a newer review of later commits`,
+    declined: `${f.feedback_decision === "dismissed" ? "Dismissed" : "Declined"} ${timeAgo(f.decided_at)}${f.decided_by ? ` by ${f.decided_by}` : ""}`,
+    outdated: `Observed at ${shortSha(f.head_sha)}`,
   }[f.status];
-  return <span className="text-xs text-muted">{text}</span>;
+  const lifecycle = { new: "New in this review", persistent: "Also found in the previous review",
+    resolved: "No longer reported" };
+  return <span className="text-xs text-muted">{text}{f.lifecycle && ` · ${lifecycle[f.lifecycle]}`}</span>;
 }
 
 /** The posted comment starts with a bold "[Severity] title" line that the card already shows. */

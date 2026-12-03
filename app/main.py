@@ -6,18 +6,20 @@ import logging
 import shutil
 import sqlite3
 from contextlib import asynccontextmanager
-from typing import Literal
+from typing import Annotated, Literal
+from uuid import UUID
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import access, auth, config, db, github, manage
+from . import access, ai_usage, auth, config, db, fix_proposals, github, jira, manage, pr_chat, repository_intelligence, review_mcp, review_providers, source_control
 from .access import LOCAL_USER, User, audit, in_list, load_user, project_of, require, scope_ids
+from .review_rules import ReviewRules, for_api
 from .service import (
-    ACTIVE_STATUSES, DecisionError, Poster, accept_finding, approve_pr, compose_comment, decline_finding,
+    ACTIVE_STATUSES, DecisionError, Poster, accept_finding, approve_pr, compose_comment, decline_finding, dismiss_finding,
     now, restore_finding, service,
 )
 
@@ -76,6 +78,7 @@ async def require_write_header(request: Request, call_next):
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=config.ALLOWED_HOSTS)
 app.include_router(auth.router)
 app.include_router(manage.router)
+app.include_router(review_mcp.router)
 
 
 def current(request: Request) -> User:
@@ -178,14 +181,11 @@ async def me(request: Request):
 async def status(request: Request, project_id: int | None = None):
     user = current(request)
     ids = scope_ids(user, project_id)
-    current_review = None
-    if service.current_pr_id:
-        current_review = db.row(
-            f"SELECT p.id, p.number, p.title, r.full_name FROM pull_requests p "
-            f"JOIN repos r ON r.id = p.repo_id WHERE p.id = ? AND r.project_id IN {in_list(ids)}",
-            (service.current_pr_id,),
-        )
-    queued = service.queued_ids()
+    current_review = db.row(
+        f"SELECT p.id, p.number, p.title, r.full_name FROM pull_requests p "
+        f"JOIN repos r ON r.id = p.repo_id WHERE p.review_status = 'reviewing' "
+        f"AND r.project_id IN {in_list(ids)} ORDER BY p.id LIMIT 1"
+    )
     return {
         "gh_user": service.gh_user,
         "gh_error": service.gh_error,
@@ -197,7 +197,7 @@ async def status(request: Request, project_id: int | None = None):
         "current_review": current_review,
         "queued": db.row(
             f"SELECT COUNT(*) AS n FROM pull_requests p JOIN repos r ON r.id = p.repo_id "
-            f"WHERE p.id IN {in_list(queued)} AND r.project_id IN {in_list(ids)}"
+            f"WHERE p.review_status = 'queued' AND r.project_id IN {in_list(ids)}"
         )["n"],
         "prs_with_new_activity": db.row(
             f"SELECT COUNT(*) AS n FROM pull_requests p JOIN repos r ON r.id = p.repo_id "
@@ -263,7 +263,7 @@ async def overview(
         f"""
         SELECT p.id, p.number, p.title, p.review_status, r.full_name
         FROM pull_requests p JOIN repos r ON r.id = p.repo_id
-        WHERE (p.id IN {in_list(service.queued_ids())} OR p.review_status = 'reviewing')
+        WHERE p.review_status IN ('queued', 'reviewing')
           AND r.project_id IN {scope}
         ORDER BY p.review_status = 'reviewing' DESC, p.id
         """
@@ -378,12 +378,13 @@ class AddRepo(BaseModel):
 class UpdateRepo(BaseModel):
     enabled: bool | None = None
     project_id: int | None = None
+    review_rules: ReviewRules | None = None
 
 
 @app.get("/api/repos")
 async def list_repos(request: Request, project_id: int | None = None):
     scope = in_list(scope_ids(current(request), project_id))
-    return db.rows(
+    return [for_api(repo) for repo in db.rows(
         f"""
         SELECT r.*, j.name AS project_name,
             (SELECT COUNT(*) FROM pull_requests p WHERE p.repo_id = r.id AND p.state = 'open') AS open_prs,
@@ -395,7 +396,7 @@ async def list_repos(request: Request, project_id: int | None = None):
         WHERE r.project_id IN {scope}
         ORDER BY r.full_name COLLATE NOCASE
         """
-    )
+    )]
 
 
 @app.post("/api/repos", status_code=201)
@@ -408,13 +409,20 @@ async def add_repo(request: Request, body: AddRepo):
             raise HTTPException(400, "Create a project first")
         project_id = first["id"]
     require(user, project_id, "manage")
-    name = github.normalize_repo(body.repo)
-    if not name:
-        raise HTTPException(400, "Use the form owner/repo or a github.com URL")
+    normalized = source_control.normalize_repo(body.repo)
+    if not normalized:
+        raise HTTPException(400, "Use owner/repo or a GitHub, GitLab or Bitbucket Cloud URL")
+    provider_name, name = normalized
+    if not source_control.allowed(provider_name, name, project_id):
+        raise HTTPException(403, "This repository is outside the project's configured source-control scope")
     try:
-        info = await asyncio.to_thread(github.get_repo, name)
-    except github.GitHubError as e:
-        raise HTTPException(400, f"The service's GitHub account can't access {name}: {e}")
+        info = await asyncio.to_thread(source_control.ADAPTERS[provider_name].get_repo, name)
+    except github.GitHubError as error:
+        if provider_name == "github":
+            raise HTTPException(400, f"The service's GitHub account can't access {name}: {error}") from None
+        raise HTTPException(400, "The source-control provider could not read this repository") from None
+    except (RuntimeError, ValueError, KeyError, TypeError):
+        raise HTTPException(400, "The source-control provider could not read this repository") from None
     existing = db.row(
         "SELECT j.name FROM repos r JOIN projects j ON j.id = r.project_id WHERE r.full_name = ?",
         (info["full_name"],),
@@ -423,14 +431,14 @@ async def add_repo(request: Request, body: AddRepo):
         raise HTTPException(409, f"{info['full_name']} is already in the {existing['name']} project")
     try:
         repo_id = db.execute(
-            "INSERT INTO repos (full_name, project_id, review_existing, added_at) VALUES (?, ?, ?, ?)",
-            (info["full_name"], project_id, int(body.review_existing), now()),
+            "INSERT INTO repos (full_name, project_id, review_existing, added_at, provider) VALUES (?, ?, ?, ?, ?)",
+            (info["full_name"], project_id, int(body.review_existing), now(), provider_name),
         )
     except sqlite3.IntegrityError:
         raise HTTPException(409, f"{info['full_name']} is already being watched")
     audit(user, "repo.add", project_id=project_id, detail={"repo": info["full_name"]})
     service.poll_now.set()
-    return db.row("SELECT * FROM repos WHERE id = ?", (repo_id,))
+    return for_api(db.row("SELECT * FROM repos WHERE id = ?", (repo_id,)))
 
 
 @app.patch("/api/repos/{repo_id}")
@@ -438,17 +446,34 @@ async def update_repo(request: Request, repo_id: int, body: UpdateRepo):
     user = current(request)
     project_id = project_of("repo", repo_id)
     require(user, project_id, "manage")
-    if body.project_id is not None and body.project_id != project_id:
-        require(user, body.project_id, "manage")
-        db.execute("UPDATE repos SET project_id = ? WHERE id = ?", (body.project_id, repo_id))
-        audit(user, "repo.move", project_id=body.project_id, detail={"repo_id": repo_id, "from": project_id})
+    destination = body.project_id if body.project_id is not None else project_id
+    moving = destination != project_id
+    if moving:
+        require(user, destination, "manage")
+        repo = db.row("SELECT provider, full_name FROM repos WHERE id = ?", (repo_id,))
+        if not repo or not source_control.allowed(repo["provider"], repo["full_name"], destination):
+            raise HTTPException(403, "This repository is outside the destination project's source-control scope")
+    edit_rules = "review_rules" in body.model_fields_set
+    rules = body.review_rules.model_dump_json() if body.review_rules else None
+    with db.tx() as conn:
+        row = conn.execute(
+            "UPDATE repos SET project_id = ?, enabled = COALESCE(?, enabled), "
+            "review_rules = CASE WHEN ? THEN ? ELSE review_rules END "
+            "WHERE id = ? AND project_id = ? RETURNING *",
+            (destination, body.enabled, moving or edit_rules, rules, repo_id, project_id),
+        ).fetchone()
+        if row is None:
+            raise HTTPException(409, "The repository changed. Reload and try again.")
+    if moving:
+        audit(user, "repo.move", project_id=destination, detail={"repo_id": repo_id, "from": project_id})
+    if edit_rules:
+        audit(user, "repo.review_rules", project_id=destination, detail={"repo_id": repo_id})
     if body.enabled is not None:
-        db.execute("UPDATE repos SET enabled = ? WHERE id = ?", (int(body.enabled), repo_id))
-        audit(user, "repo.enable" if body.enabled else "repo.pause", project_id=project_id,
+        audit(user, "repo.enable" if body.enabled else "repo.pause", project_id=destination,
               detail={"repo_id": repo_id})
         if body.enabled:
             service.poll_now.set()
-    return db.row("SELECT * FROM repos WHERE id = ?", (repo_id,))
+    return for_api(dict(row))
 
 
 @app.delete("/api/repos/{repo_id}", status_code=204)
@@ -464,10 +489,27 @@ async def delete_repo(request: Request, repo_id: int):
         raise HTTPException(409, "A review is running for this repository; try again when it finishes")
     db.execute("DELETE FROM repos WHERE id = ?", (repo_id,))
     audit(user, "repo.remove", project_id=project_id, detail={"repo": repo["full_name"]})
-    await asyncio.to_thread(shutil.rmtree, github.clone_path(repo["full_name"]), True)
+    if repo["provider"] == "github":
+        await asyncio.to_thread(shutil.rmtree, github.clone_path(repo["full_name"]), True)
 
 
 # ---------------------------------------------------------------- pull requests
+
+INBOX_FILTERS = {
+    "all": "1 = 1",
+    "pending": "EXISTS (SELECT 1 FROM findings WHERE pr_id = p.id AND status = 'pending')",
+    "review": NEW_REVIEW,
+    "activity": f"({UNSEEN_ACTIVITY}) > 0",
+    "approved": "json_array_length(COALESCE(p.approved_by, '[]')) > 0 AND NOT p.merged",
+    "changes": "json_array_length(COALESCE(p.changes_requested_by, '[]')) > 0",
+    "merged": "p.merged = 1",
+}
+INBOX_SORTS = {
+    "updated": "p.updated_at DESC, p.id DESC",
+    "oldest": "p.updated_at ASC, p.id ASC",
+    "title": "p.title COLLATE NOCASE ASC, p.id ASC",
+}
+
 
 @app.get("/api/prs")
 async def list_prs(
@@ -475,6 +517,13 @@ async def list_prs(
     project_id: int | None = None,
     repo_id: int | None = None,
     state: Literal["open", "closed", "all"] = "open",
+    page: int | None = Query(default=None, ge=1, le=100_000),
+    page_size: int = Query(default=30, ge=1, le=100),
+    q: str = Query(default="", max_length=200),
+    author: str = Query(default="", max_length=100),
+    filter: Literal["all", "pending", "review", "activity", "approved", "changes", "merged"] = "all",
+    review_status: Literal["new", "queued", "reviewing", "done", "failed", "skipped"] | None = None,
+    sort: Literal["updated", "oldest", "title"] = "updated",
 ):
     user = current(request)
     where, params = [f"r.project_id IN {in_list(scope_ids(user, project_id))}"], _viewer(user)
@@ -484,21 +533,55 @@ async def list_prs(
     if state != "all":
         where.append("p.state = :state")
         params["state"] = state
+
+    authors = []
+    if page is not None:
+        authors = db.rows(
+            "SELECT p.author, COUNT(*) AS count FROM pull_requests p JOIN repos r ON r.id = p.repo_id "
+            f"WHERE {' AND '.join(where)} AND p.author IS NOT NULL AND p.author != '' "
+            "GROUP BY p.author ORDER BY count DESC, p.author COLLATE NOCASE LIMIT 1000", params,
+        )
+    if q.strip():
+        where.append(
+            "instr(lower(p.title || ' ' || r.full_name || ' #' || p.number || ' ' || COALESCE(p.author, '')), "
+            "lower(:query)) > 0"
+        )
+        params["query"] = q.strip()
+    if author:
+        where.append("p.author = :author COLLATE NOCASE")
+        params["author"] = author
+    if review_status:
+        where.append("p.review_status = :review_status")
+        params["review_status"] = review_status
+    where.append(INBOX_FILTERS[filter])
+    order = INBOX_SORTS[sort]
+    params["limit"] = page_size + 1 if page is not None else 500
+    params["offset"] = ((page or 1) - 1) * page_size
     prs = db.rows(
         f"""
-        SELECT p.*, r.full_name, r.project_id, {PENDING_COUNTS}, {UNSEEN_ACTIVITY} AS new_activity,
-               {NEW_REVIEW} AS new_review
-        FROM pull_requests p
-        JOIN repos r ON r.id = p.repo_id
+        WITH selected AS (
+            SELECT p.*, r.full_name, r.project_id, r.provider
+            FROM pull_requests p JOIN repos r ON r.id = p.repo_id
+            WHERE {" AND ".join(where)}
+            ORDER BY {order}
+            LIMIT :limit OFFSET :offset
+        )
+        SELECT p.*, {PENDING_COUNTS}, {UNSEEN_ACTIVITY} AS new_activity, {NEW_REVIEW} AS new_review
+        FROM selected p
         LEFT JOIN findings f ON f.pr_id = p.id
-        WHERE {" AND ".join(where)}
         GROUP BY p.id
-        ORDER BY p.updated_at DESC
-        LIMIT 500
+        ORDER BY {order}
         """,
         params,
     )
-    return [_pr_out(pr) for pr in prs]
+    if page is None:
+        return [_pr_out(pr) for pr in prs]
+    return {
+        "items": [_pr_out(pr) for pr in prs[:page_size]],
+        "authors": authors,
+        "page": page,
+        "has_next": len(prs) > page_size,
+    }
 
 
 @app.get("/api/prs/{pr_id}")
@@ -507,7 +590,7 @@ async def get_pr(request: Request, pr_id: int):
     project = require(user, project_of("pr", pr_id), "view")
     viewer = _viewer(user)
     pr = db.row(
-        f"SELECT p.*, r.full_name, r.project_id, {UNSEEN_ACTIVITY} AS new_activity, {NEW_REVIEW} AS new_review, "
+        f"SELECT p.*, r.full_name, r.project_id, r.provider, {UNSEEN_ACTIVITY} AS new_activity, {NEW_REVIEW} AS new_review, "
         f"{SEEN} AS my_last_viewed_at "
         "FROM pull_requests p JOIN repos r ON r.id = p.repo_id WHERE p.id = :pr_id",
         {**viewer, "pr_id": pr_id},
@@ -518,14 +601,46 @@ async def get_pr(request: Request, pr_id: int):
         {"seen": pr["my_last_viewed_at"], "me": viewer["me"], "pr_id": pr_id},
     )
     findings = db.rows(
-        f"SELECT f.* FROM findings f WHERE f.pr_id = ? "
-        f"ORDER BY f.status = 'outdated', {SEVERITY_ORDER}, f.path, f.line",
-        (pr_id,),
+        f"""
+        WITH recent AS (
+            SELECT event.decision, item.category
+            FROM finding_feedback event
+            JOIN findings item ON item.id = event.finding_id
+            JOIN pull_requests pull ON pull.id = item.pr_id
+            JOIN repos repo ON repo.id = pull.repo_id
+            WHERE event.project_id = :project AND repo.project_id = :project
+              AND event.id = (SELECT MAX(id) FROM finding_feedback
+                              WHERE finding_id = event.finding_id AND project_id = :project)
+            ORDER BY event.id DESC LIMIT 100
+        ), relevance AS (
+            SELECT category, SUM(CASE decision WHEN 'accepted' THEN 1 WHEN 'rejected' THEN -1 ELSE 0 END) AS score
+            FROM recent GROUP BY category
+        )
+        SELECT f.*,
+            (SELECT decision FROM finding_feedback WHERE finding_id = f.id AND project_id = :project
+             ORDER BY id DESC LIMIT 1) AS feedback_decision
+        FROM findings f LEFT JOIN relevance ON relevance.category = f.category
+        WHERE f.pr_id = :pr
+        ORDER BY f.status = 'outdated', {SEVERITY_ORDER},
+                 CASE WHEN f.status = 'pending' THEN COALESCE(relevance.score, 0) ELSE 0 END DESC,
+                 f.path, f.line
+        """,
+        {"pr": pr_id, "project": project["id"]},
     )
     for f in findings:
         f["draft_comment"] = compose_comment(f) if f["status"] == "pending" else None
     reviews = db.rows("SELECT * FROM reviews WHERE pr_id = ? ORDER BY id DESC LIMIT 20", (pr_id,))
+    for review in reviews:
+        review["impact"] = json.loads(review["impact"]) if review["impact"] else None
+        jira_data = json.loads(review["jira_assessment"]) if review["jira_assessment"] else None
+        review["jira_assessment"] = jira.visible(jira_data, project["id"])
+        review["qa_plan"] = json.loads(review["qa_plan"]) if review["qa_plan"] else None
+        review["verification"] = json.loads(review["verification"]) if review["verification"] else None
     pr["last_viewed_at"] = pr.pop("my_last_viewed_at")
+    permissions = access.permissions(user, project)
+    is_github = pr["provider"] == "github"
+    if not is_github:
+        permissions = [permission for permission in permissions if permission not in ("post", "approve")]
     return {
         "pr": _pr_out(pr),
         "findings": findings,
@@ -536,8 +651,149 @@ async def get_pr(request: Request, pr_id: int):
             "name": project["name"],
             "require_own_github": bool(project["require_own_github"]),
         },
-        "permissions": access.permissions(user, project),
+        "permissions": permissions,
+        "fix_proposals_enabled": is_github and config.FIX_PROPOSALS_ENABLED and "post" in permissions,
+        "related_pull_requests": repository_intelligence.overlaps(pr_id, project["id"]),
+        "chat_enabled": is_github and config.PR_CHAT_ENABLED and "triage" in permissions,
     }
+
+
+class AskPullRequest(BaseModel):
+    question: str = Field(min_length=1, max_length=2000)
+
+
+@app.get("/api/prs/{pr_id}/chat")
+def get_pr_chat(request: Request, pr_id: int):
+    user = current(request)
+    project_id = project_of("pr", pr_id)
+    require(user, project_id, "triage")
+    if not config.PR_CHAT_ENABLED or not _github_pr(pr_id):
+        raise HTTPException(404, "PR chat is disabled")
+    return pr_chat.history(pr_id, project_id, user.id)
+
+
+@app.post("/api/prs/{pr_id}/chat")
+def ask_pr_chat(request: Request, pr_id: int, body: AskPullRequest):
+    user = current(request)
+    project_id = project_of("pr", pr_id)
+    require(user, project_id, "triage")
+    if not config.PR_CHAT_ENABLED or not _github_pr(pr_id):
+        raise HTTPException(404, "PR chat is disabled")
+    question = body.question.strip()
+    if not question:
+        raise HTTPException(422, "Enter a question")
+    try:
+        return pr_chat.ask(pr_id, project_id, user, question)
+    except (pr_chat.ChatBusy, ai_usage.BudgetExceeded) as error:
+        raise HTTPException(429, str(error)) from None
+    except pr_chat.SnapshotChanged as error:
+        raise HTTPException(409, str(error)) from None
+    except (github.GitHubError, review_providers.ReviewProviderError, ValueError, KeyError, TypeError):
+        raise HTTPException(502, "The review provider or GitHub could not answer") from None
+
+
+class PrepareFixProposal(BaseModel):
+    finding_ids: list[Annotated[int, Field(strict=True, ge=1, le=2**63 - 1)]] = Field(min_length=1, max_length=15)
+
+
+class ConfirmFixProposal(BaseModel):
+    confirmed: Literal[True]
+
+
+def _github_pr(pr_id: int) -> bool:
+    repo = db.row("SELECT r.provider FROM repos r JOIN pull_requests p ON p.repo_id = r.id WHERE p.id = ?", (pr_id,))
+    return bool(repo and repo["provider"] == "github")
+
+
+def _fix_access(request: Request, pr_id: int) -> tuple[User, dict]:
+    user = current(request)
+    project = require(user, project_of("pr", pr_id), "post")
+    if not config.FIX_PROPOSALS_ENABLED or not _github_pr(pr_id):
+        raise HTTPException(404, "Fix proposals are disabled")
+    return user, project
+
+
+def _fix_operation(fn, *args):
+    try:
+        return fn(*args)
+    except fix_proposals.ProposalError as error:
+        raise HTTPException(409, str(error)) from None
+    except (github.GitHubError, KeyError, TypeError, ValueError):
+        raise HTTPException(502, "GitHub could not complete the fix proposal operation") from None
+
+
+@app.get("/api/prs/{pr_id}/fix-proposals")
+def list_fix_proposals(request: Request, pr_id: int):
+    _, project = _fix_access(request, pr_id)
+    return fix_proposals.list_proposals(pr_id, project["id"])
+
+
+@app.post("/api/prs/{pr_id}/fix-proposals")
+def prepare_fix_proposal(request: Request, pr_id: int, body: PrepareFixProposal):
+    user, project = _fix_access(request, pr_id)
+    proposal = _fix_operation(fix_proposals.prepare, pr_id, project["id"], body.finding_ids)
+    audit(user, "fix.preview", project_id=project["id"], pr_id=pr_id, detail={"proposal_id": proposal["id"]})
+    return proposal
+
+
+@app.post("/api/prs/{pr_id}/fix-proposals/{proposal_id}/{action}")
+def confirm_fix_proposal(
+    request: Request, pr_id: int, proposal_id: UUID, action: Literal["apply", "rollback"], body: ConfirmFixProposal,
+):
+    user, project = _fix_access(request, pr_id)
+    poster = _poster(user, project)
+    if config.AUTH_ENABLED and not poster.token:
+        raise HTTPException(403, "Connect your own GitHub account before approving a fix")
+    operation = fix_proposals.apply if action == "apply" else fix_proposals.rollback
+    result = _fix_operation(operation, pr_id, project["id"], proposal_id.hex, poster.token)
+    audit(user, f"fix.{action}", project_id=project["id"], pr_id=pr_id, detail={"proposal_id": proposal_id.hex})
+    return result
+
+
+@app.get("/api/prs/{pr_id}/files")
+def get_pr_files(request: Request, pr_id: int, page: int = Query(default=1, ge=1, le=150)):
+    project = require(current(request), project_of("pr", pr_id), "view")
+    pr = db.row(
+        "SELECT p.number, p.head_sha, r.full_name, r.provider FROM pull_requests p "
+        "JOIN repos r ON r.id = p.repo_id WHERE p.id = ?",
+        (pr_id,),
+    )
+    if not pr:
+        raise HTTPException(404, "Pull request not found")
+
+    repo, number = pr["full_name"], pr["number"]
+    provider = pr["provider"]
+    if not source_control.allowed(provider, repo, project["id"]):
+        raise HTTPException(403, "This repository is outside the project's source-control scope")
+    adapter = source_control.ADAPTERS[provider]
+    try:
+        before = adapter.get_pr(repo, number)
+        if before["head"]["sha"] != pr["head_sha"]:
+            raise HTTPException(409, "This pull request changed. Refresh after the next GitHub sync.")
+        if provider == "github":
+            files = github.gh_api(f"repos/{repo}/pulls/{number}/files?per_page=20&page={page}")
+        else:
+            available = adapter.files(repo, number)
+            files = available[(page - 1) * 20:page * 20]
+        after = adapter.get_pr(repo, number)
+        if (before["head"]["sha"], before["base"]["sha"]) != (after["head"]["sha"], after["base"]["sha"]):
+            raise HTTPException(409, "This pull request changed. Reload the diff.")
+        total = before["changed_files"] if provider == "github" else len(available)
+        has_next = page < 150 and total > page * 20
+        return {
+            "head_sha": pr["head_sha"],
+            "has_next": has_next,
+            "files": [
+                {
+                    "path": f["filename"], "status": f["status"],
+                    "patch": (f.get("patch") or "")[:24000] or None,
+                    "truncated": bool(f.get("truncated")) or len(f.get("patch") or "") > 24000,
+                }
+                for f in files
+            ],
+        }
+    except (RuntimeError, KeyError, TypeError, ValueError):
+        raise HTTPException(502, "The source provider could not load the changed files") from None
 
 
 @app.post("/api/prs/{pr_id}/seen")
@@ -563,7 +819,7 @@ async def review_pr(request: Request, pr_id: int):
         raise HTTPException(409, "This PR is closed")
     if pr["review_status"] in ACTIVE_STATUSES:
         raise HTTPException(409, "A review is already queued or running")
-    service.request_review(pr_id)
+    _decide(service.request_review, pr_id)
     audit(user, "pr.review", project_id=project["id"], pr_id=pr_id)
     return {"ok": True}
 
@@ -595,18 +851,36 @@ def accept(request: Request, finding_id: int, body: AcceptFinding):
     user = current(request)
     project = require(user, project_of("finding", finding_id), "post")
     poster = _poster(user, project)
-    finding = _decide(accept_finding, finding_id, body.body, poster)
-    audit(user, "finding.post", project_id=project["id"], pr_id=finding["pr_id"], finding_id=finding_id,
-          detail={"posted_as": poster.login, "edited": body.body is not None, "url": finding["comment_url"]})
+    finding, details = _decide(accept_finding, finding_id, body.body, poster, project["id"])
+    if details is not None:
+        audit(user, "finding.post", project_id=project["id"], pr_id=finding["pr_id"], finding_id=finding_id,
+              detail=details)
     return finding
 
 
+class FindingFeedback(BaseModel):
+    reason: Literal["incorrect", "duplicate", "out_of_scope", "low_value"] | None = None
+
+
 @app.post("/api/findings/{finding_id}/decline")
-def decline(request: Request, finding_id: int):
+def decline(request: Request, finding_id: int, body: FindingFeedback | None = None):
+    return _record_negative_feedback(request, finding_id, body, dismiss=False)
+
+
+@app.post("/api/findings/{finding_id}/dismiss")
+def dismiss(request: Request, finding_id: int, body: FindingFeedback | None = None):
+    return _record_negative_feedback(request, finding_id, body, dismiss=True)
+
+
+def _record_negative_feedback(request: Request, finding_id: int, body: FindingFeedback | None, *, dismiss: bool):
     user = current(request)
     project = require(user, project_of("finding", finding_id), "triage")
-    finding = _decide(decline_finding, finding_id, user.label if config.AUTH_ENABLED else None)
-    audit(user, "finding.decline", project_id=project["id"], pr_id=finding["pr_id"], finding_id=finding_id)
+    operation = dismiss_finding if dismiss else decline_finding
+    reason = body.reason if body else None
+    finding, changed = _decide(operation, finding_id, user.label if config.AUTH_ENABLED else None, reason, project["id"])
+    if changed:
+        audit(user, "finding.dismiss" if dismiss else "finding.decline", project_id=project["id"],
+              pr_id=finding["pr_id"], finding_id=finding_id, detail={"reason": reason} if reason else None)
     return finding
 
 
@@ -614,8 +888,9 @@ def decline(request: Request, finding_id: int):
 def restore(request: Request, finding_id: int):
     user = current(request)
     project = require(user, project_of("finding", finding_id), "triage")
-    finding = _decide(restore_finding, finding_id)
-    audit(user, "finding.restore", project_id=project["id"], pr_id=finding["pr_id"], finding_id=finding_id)
+    finding, changed = _decide(restore_finding, finding_id, project["id"])
+    if changed:
+        audit(user, "finding.restore", project_id=project["id"], pr_id=finding["pr_id"], finding_id=finding_id)
     return finding
 
 
@@ -644,6 +919,12 @@ class SettingsBody(BaseModel):
     model: str | None = Field(default=None, max_length=100)
     effort: Literal["", "low", "medium", "high", "xhigh", "max"] | None = None
     review_drafts: bool | None = None
+
+
+@app.get("/api/ai-usage")
+def get_ai_usage(request: Request):
+    access.require_admin(current(request))
+    return ai_usage.today()
 
 
 @app.get("/api/settings")

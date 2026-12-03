@@ -1,6 +1,6 @@
 # PR Review Desk
 
-**AI code review for GitHub pull requests, with Claude Code, where you approve every comment.** Open source and self-hosted.
+**Self-hosted AI code review for GitHub, GitLab.com, and Bitbucket Cloud. You approve every GitHub write.** Open source.
 
 [![npm](https://img.shields.io/npm/v/pr-review-desk)](https://www.npmjs.com/package/pr-review-desk)
 [![CI](https://github.com/nishadcptn/pr-review-desk/actions/workflows/ci.yml/badge.svg)](https://github.com/nishadcptn/pr-review-desk/actions/workflows/ci.yml)
@@ -10,7 +10,7 @@
 npx pr-review-desk
 ```
 
-PR Review Desk watches your GitHub repositories and has [Claude Code](https://docs.anthropic.com/en/docs/claude-code) review every new pull request. **Nothing is posted automatically.** You read each finding in a dashboard, then **Accept & post**, **Edit** or **Decline** it. Accepted findings are posted as review comments under your own GitHub account.
+PR Review Desk watches repositories and reviews pull requests using Claude Code by default. You can also configure Codex, Gemini, or local Ollama. On GitHub, you can review, edit, or decline a finding before posting it. GitLab.com and Bitbucket Cloud support diff-based reviews and local triage.
 
 **Website:** https://nishadcptn.github.io/pr-review-desk/
 
@@ -24,14 +24,18 @@ Run it on your own machine with one command, `npx pr-review-desk`, using the `gh
 
 ![A pull request in PR Review Desk: Claude's summary and findings, each with Decline, Edit and Accept & post](https://raw.githubusercontent.com/nishadcptn/pr-review-desk/main/docs/images/pull-request.png)
 
-- **Automatic reviews.** New pull requests, and new commits on existing ones, are reviewed by Claude Code in a read-only checkout.
+- **Automatic reviews.** New pull requests and new commits can queue reviews in SQLite. GitHub reviews can use a read-only checkout. GitLab.com and Bitbucket Cloud reviews use diffs.
 - **You decide what's posted.** Every finding comes with a severity, a file and line, and an optional suggested fix. Post it as is, edit it first, or decline it.
 - **Approve from the dashboard.** Submit an approving review with a comment ("Looks good to me!" by default).
 - **See what others are doing.** Approvals, change requests, comments and replies to your comments are tracked and marked as new until you open the PR.
 - **Overview with charts.** Reviews and findings per day, findings by severity, what you've posted or declined, and what's waiting in each repository.
 - **Projects.** Group repositories into projects, each with its own dashboard and settings. Pause a project, review only on request, or use a different model per project.
 - **For teams (optional).** Sign in with Auth0, Google, GitHub or any OpenID Connect provider. Give people a role per project (viewer, reviewer, approver, admin), and see who did what in the audit log. People who connect GitHub post comments and approvals as themselves.
-- **Subscription or API key.** Reviews use your Claude login, an Anthropic API key, or the login with the key as a fallback.
+- **Choose a review provider.** Use a Claude login or API key, a Codex model through the OpenAI API, Gemini through the Google API, or a local Ollama model.
+- **Review the changes in context.** Browse highlighted diffs with inline findings, search and filter the paginated inbox, compare overlapping PR paths, and see risk evidence and proposed manual QA scenarios with setup, steps, and expected results.
+- **Refine reviews.** Set project and repository rules, track findings across commits, record feedback, and optionally enable PR chat, Jira acceptance criteria, or a second verification pass.
+- **Control usage and access.** Limit concurrent workers and daily AI operations, inspect usage, and optionally expose a project-scoped read-only MCP endpoint.
+- **Preview fixes.** Combine compatible suggestions into a multi-file diff and explicitly approve applying it to a separate GitHub branch.
 - **Light and dark.** Follows your system, or pick a theme at the top right.
 - **Low API cost.** It polls GitHub with your login and fetches activity in batches, only for PRs that changed.
 
@@ -255,14 +259,9 @@ With login on:
 
 ## Cost
 
-Each review is one headless Claude Code run. The dashboard shows the cost Claude Code reports for each run, and the total for the last 7 days. That figure is what the run would cost at API prices:
+Provider usage depends on your configuration. A Claude subscription uses your plan allowance, while API keys use the provider’s billing terms. Claude Code reports an estimated API-price cost for runs where available. PR chat, Jira AI assessment, and independent verification can add provider calls. Set `PRR_AI_DAILY_CALL_LIMIT` to cap logical AI operations per UTC day. Administrators can inspect usage and available cost estimates at `GET /api/ai-usage`.
 
-- With a **Claude subscription**, you aren't billed that amount; it counts toward your plan's usage limits.
-- With an **API key**, it's roughly what you pay. Runs that used the API key are marked **API key**.
-
-`PRR_CLAUDE_AUTH` chooses which is used: `login` (default) for Claude Code's own login, `api_key` for `ANTHROPIC_API_KEY`, or `auto` to use the login and fall back to the API key when the login fails, for example at a usage limit.
-
-To control usage, choose a model and effort level on the **Settings** page, leave **review drafts** off, and only tick "review open PRs" when adding a repository if you mean it.
+For Claude, `PRR_CLAUDE_AUTH` supports `login` (default), `api_key`, or `auto` for login with API-key fallback. Hosted Codex and Gemini require API credentials. Use a locally installed model with Ollama to keep model processing on your server.
 
 ## Configuration
 
@@ -280,13 +279,25 @@ Poll interval, model, effort and whether to review drafts are set on the **Setti
 | `PRR_AUTH` | `off` | `on` to require sign-in |
 | `PRR_PUBLIC_URL` | `http://127.0.0.1:8484` | The address people open; sign-in redirects come back here |
 
-Sign-in providers and the other team settings are listed in [docs/server.md](docs/server.md) and [.env.example](.env.example).
+### Roadmap v1 settings
+
+| Feature | Environment variables |
+| --- | --- |
+| Review models | `PRR_REVIEW_PROVIDER`, `PRR_PROVIDER_MODEL`, `PRR_OPENAI_API_KEY`, `PRR_GEMINI_API_KEY`, `PRR_OLLAMA_PORT` |
+| Workers and budgets | `PRR_REVIEW_WORKERS`, `PRR_AI_DAILY_CALL_LIMIT` |
+| PR chat and verification | `PRR_PR_CHAT`, `PRR_REVIEW_VERIFY_PROVIDER`, `PRR_REVIEW_VERIFY_MODEL` |
+| Jira Cloud | `PRR_JIRA_SITE`, `PRR_JIRA_EMAIL`, `PRR_JIRA_API_TOKEN`, `PRR_JIRA_PROJECT_MAP`, `PRR_JIRA_CRITERIA_FIELD`, `PRR_JIRA_AI` |
+| Read-only MCP | `PRR_MCP_PROJECT_SCOPE`, `PRR_MCP_TOKEN_SHA256` |
+| GitHub fix proposals | `PRR_FIX_PROPOSALS` |
+| GitLab.com and Bitbucket Cloud | `PRR_GITLAB_TOKEN`, `PRR_BITBUCKET_TOKEN`, `PRR_SCM_PROJECT_MAP` |
+
+See the [server configuration guide](docs/server.md) for defaults, authentication, and project scoping. Copy [.env.example](.env.example) for deployment or read the [0.2.0 release and upgrade notes](docs/ROADMAP_V1_RELEASE.md).
 
 For the background service, add variables to `~/.config/systemd/user/pr-reviewer.service` as `Environment=NAME=value` lines, then run `systemctl --user daemon-reload && systemctl --user restart pr-reviewer`.
 
 ## Security
 
-- **Nothing is posted without a click.** Only the backend holds GitHub access, and it only posts or approves when you press a button.
+- **Nothing is posted without a click.** Only the backend holds GitHub access. Posting comments, approving PRs, and applying or reverting fix branches require a person’s confirmation.
 - **Claude Code runs read-only.** It runs with `--restricted --tools Read,Grep,Glob`, so it can't run commands, edit files, use the web or MCP servers, or reach GitHub. Any `.claude/` settings or hooks in the reviewed repository are ignored, and the prompt tells Claude to treat the PR's description and code as untrusted data.
 - **Web pages can't use it.** Requests for unknown host names and cross-site requests that change anything are refused.
 - **Login off means local only.** With login off, the server refuses to listen on a network address. To run it for others, turn login on and put it behind HTTPS ([docs/server.md](docs/server.md)).
@@ -296,7 +307,21 @@ See [SECURITY.md](SECURITY.md) for the full security model and how to report a v
 
 ## Data and privacy
 
-Everything stays on your machine, in `PRR_DATA_DIR`: the database of PRs, findings and activity, and clones of the repositories you watch. Code is only sent to Anthropic by Claude Code during a review, under your own Claude account and its terms. Nothing is sent anywhere else. Delete the data directory to remove it all.
+PR Review Desk stores its SQLite database, GitHub clones, and temporary worktrees on the machine running the app, under `PRR_DATA_DIR`. Enabled integrations exchange the following data:
+
+| Integration | Data sent and destination |
+| --- | --- |
+| GitHub | Repository and PR identifiers and authentication are sent to GitHub to sync PRs, retrieve diffs, and clone repositories. Approved comments, reviews, and fix-branch changes are sent to GitHub when a user confirms them. |
+| GitLab.com and Bitbucket Cloud | Repository and pull or merge request identifiers and a read token are sent to the corresponding service to retrieve metadata and diffs. |
+| Claude Code | Review prompts, PR metadata, diffs, and relevant code read from GitHub checkouts can be sent to Anthropic under your Claude account. |
+| Codex and Gemini | The configured adapter sends review prompts, PR metadata, and bounded diffs to the OpenAI Responses API or the Google Gemini API, respectively. |
+| Ollama | The adapter sends prompts and bounded context to the Ollama service on loopback. Use a locally installed model for local processing. |
+| Optional AI calls | PR chat sends questions and recent conversation along with bounded PR and finding context to the selected provider. Verification sends draft findings and a bounded diff to the configured verifier, which can be a second provider. |
+| Jira Cloud | The app sends matched ticket keys, a field selection, and service credentials to the configured Atlassian site to read acceptance criteria. With `PRR_JIRA_AI=1`, the app also sends retrieved criteria and a bounded diff to the configured AI provider. |
+| Sign-in and GitHub account linking | Sign-in exchanges OAuth or OpenID Connect data with the configured identity provider. GitHub linking exchanges OAuth data with GitHub. |
+| Read-only MCP | An authenticated MCP client receives repository, PR, and finding data for the project configured by the administrator. |
+
+Enable integrations only for repositories and projects whose data can be shared with those destinations. Deleting the data directory removes the local copy. Providers and GitHub handle their copies under their own policies.
 
 ## Development
 

@@ -5,6 +5,7 @@ database instead; see db.get_settings().
 """
 
 import os
+import re
 import shutil
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -78,6 +79,29 @@ GITHUB_CLIENT_SECRET = os.environ.get("PRR_GITHUB_CLIENT_SECRET", "")
 GITHUB_LOGIN_SCOPES = os.environ.get("PRR_GITHUB_LOGIN_SCOPES", "read:user user:email")
 GITHUB_POST_SCOPES = os.environ.get("PRR_GITHUB_POST_SCOPES", "read:user user:email repo")
 
+# ---------------------------------------------------------------- Review providers
+
+GITLAB_TOKEN = os.environ.get("PRR_GITLAB_TOKEN", "")
+BITBUCKET_TOKEN = os.environ.get("PRR_BITBUCKET_TOKEN", "")
+SCM_PROJECT_MAP = os.environ.get("PRR_SCM_PROJECT_MAP", "")
+
+JIRA_SITE = os.environ.get("PRR_JIRA_SITE", "").strip().lower()
+JIRA_EMAIL = os.environ.get("PRR_JIRA_EMAIL", "")
+JIRA_API_TOKEN = os.environ.get("PRR_JIRA_API_TOKEN", "")
+JIRA_PROJECT_MAP = os.environ.get("PRR_JIRA_PROJECT_MAP", "")
+JIRA_CRITERIA_FIELD = os.environ.get("PRR_JIRA_CRITERIA_FIELD", "").strip()
+JIRA_AI = _flag("PRR_JIRA_AI")
+
+FIX_PROPOSALS_ENABLED = _flag("PRR_FIX_PROPOSALS")
+PR_CHAT_ENABLED = _flag("PRR_PR_CHAT")
+REVIEW_VERIFY_PROVIDER = os.environ.get("PRR_REVIEW_VERIFY_PROVIDER", "").strip().lower()
+REVIEW_VERIFY_MODEL = os.environ.get("PRR_REVIEW_VERIFY_MODEL", "").strip()
+REVIEW_PROVIDER = os.environ.get("PRR_REVIEW_PROVIDER", "claude").strip().lower()
+OPENAI_API_KEY = os.environ.get("PRR_OPENAI_API_KEY") or os.environ.get("OPENAI_API_KEY", "")
+GEMINI_API_KEY = os.environ.get("PRR_GEMINI_API_KEY") or os.environ.get("GEMINI_API_KEY", "")
+OLLAMA_PORT = os.environ.get("PRR_OLLAMA_PORT", "11434")
+PROVIDER_MODEL = os.environ.get("PRR_PROVIDER_MODEL", "").strip()
+
 # ---------------------------------------------------------------- Claude
 
 # login: Claude Code's own login (subscription). api_key: ANTHROPIC_API_KEY.
@@ -89,6 +113,10 @@ GH_BIN = os.environ.get("PRR_GH_BIN") or shutil.which("gh") or "gh"
 GIT_BIN = os.environ.get("PRR_GIT_BIN") or shutil.which("git") or "git"
 CLAUDE_BIN = os.environ.get("PRR_CLAUDE_BIN") or shutil.which("claude") or "claude"
 
+MCP_PROJECT_SCOPE = os.environ.get("PRR_MCP_PROJECT_SCOPE", "").strip().lower()
+MCP_TOKEN_SHA256 = os.environ.get("PRR_MCP_TOKEN_SHA256", "").strip().lower()
+AI_DAILY_CALL_LIMIT = int(os.environ.get("PRR_AI_DAILY_CALL_LIMIT", "0"))
+REVIEW_WORKERS = int(os.environ.get("PRR_REVIEW_WORKERS", "1"))
 REVIEW_TIMEOUT_SECONDS = int(os.environ.get("PRR_REVIEW_TIMEOUT", "1200"))
 # Diffs longer than this are cut off in the prompt; Claude reads the rest from the checkout.
 MAX_DIFF_CHARS = 150_000
@@ -96,11 +124,35 @@ MAX_DIFF_CHARS = 150_000
 
 def problems() -> list[str]:
     """Configuration mistakes that should stop the server from starting."""
-    errors = []
-    if CLAUDE_AUTH not in ("login", "api_key", "auto"):
+    from . import jira
+    from .review_providers import PROVIDERS
+
+    errors = jira.configuration_problems()
+    if (MCP_PROJECT_SCOPE or MCP_TOKEN_SHA256) and not (
+        re.fullmatch(r"[a-f0-9]{32}", MCP_PROJECT_SCOPE) and re.fullmatch(r"[a-f0-9]{64}", MCP_TOKEN_SHA256)
+    ):
+        errors.append("MCP requires a valid PRR_MCP_PROJECT_SCOPE and PRR_MCP_TOKEN_SHA256")
+    if AI_DAILY_CALL_LIMIT < 0:
+        errors.append("PRR_AI_DAILY_CALL_LIMIT must be non-negative")
+    if not 1 <= REVIEW_WORKERS <= 8:
+        errors.append("PRR_REVIEW_WORKERS must be between 1 and 8")
+    if REVIEW_VERIFY_PROVIDER and REVIEW_VERIFY_PROVIDER not in PROVIDERS:
+        errors.append(f"PRR_REVIEW_VERIFY_PROVIDER must be one of: {', '.join(sorted(PROVIDERS))}")
+    if REVIEW_PROVIDER not in PROVIDERS:
+        errors.append(f"PRR_REVIEW_PROVIDER must be one of: {', '.join(sorted(PROVIDERS))}")
+    if "claude" in (REVIEW_PROVIDER, REVIEW_VERIFY_PROVIDER) and CLAUDE_AUTH not in ("login", "api_key", "auto"):
         errors.append("PRR_CLAUDE_AUTH must be login, api_key or auto")
-    if CLAUDE_AUTH in ("api_key", "auto") and not ANTHROPIC_API_KEY:
+    if "claude" in (REVIEW_PROVIDER, REVIEW_VERIFY_PROVIDER) and CLAUDE_AUTH in ("api_key", "auto") and not ANTHROPIC_API_KEY:
         errors.append(f"PRR_CLAUDE_AUTH={CLAUDE_AUTH} needs ANTHROPIC_API_KEY (or PRR_ANTHROPIC_API_KEY)")
+    if "codex" in (REVIEW_PROVIDER, REVIEW_VERIFY_PROVIDER) and not OPENAI_API_KEY:
+        errors.append("PRR_REVIEW_PROVIDER=codex needs PRR_OPENAI_API_KEY (or OPENAI_API_KEY)")
+    if "gemini" in (REVIEW_PROVIDER, REVIEW_VERIFY_PROVIDER) and not GEMINI_API_KEY:
+        errors.append("PRR_REVIEW_PROVIDER=gemini needs PRR_GEMINI_API_KEY (or GEMINI_API_KEY)")
+    if "ollama" in (REVIEW_PROVIDER, REVIEW_VERIFY_PROVIDER) and not (
+        OLLAMA_PORT.isascii() and OLLAMA_PORT.isdecimal() and len(OLLAMA_PORT) <= 5
+        and 1 <= int(OLLAMA_PORT) <= 65535
+    ):
+        errors.append("PRR_OLLAMA_PORT must be a valid TCP port")
     loopback = HOST in ("127.0.0.1", "localhost", "::1")
     if not AUTH_ENABLED and not loopback and not ALLOW_UNAUTHENTICATED_NETWORK:
         errors.append(
