@@ -89,6 +89,7 @@ test("requests a review and submits an explicit finding decision", async ({ page
         impact: {
           file_count: 1, component_count: 1, components: [{ name: "app", files: 1 }],
           signals: [{ label: "Data and migrations", paths: ["app/db.py"] }],
+          python_imports: { limited: false, references: [{ path: "app/report.py", line: 6, changed_path: "app/db.py" }] },
         },
       }],
       findings: [{
@@ -110,7 +111,9 @@ test("requests a review and submits an explicit finding decision", async ({ page
   await impact.click();
   await expect(page.getByText("Changed areas from the diff")).toBeVisible();
   await expect(page.getByText("Potential impact based on paths")).toBeVisible();
-  await expect(impact.locator("..").getByText("app/db.py", { exact: true })).toBeVisible();
+  await expect(page.getByText("Direct Python imports in unchanged files")).toBeVisible();
+  await expect(page.getByText("app/report.py:6")).toBeVisible();
+  await expect(page.getByText("Potential impact based on paths").locator("..").getByText("app/db.py", { exact: true })).toBeVisible();
   await page.getByText("Jira acceptance criteria", { exact: true }).click();
   await expect(page.getByText("APP-12", { exact: true })).toBeVisible();
   await expect(page.getByText("No acceptance criteria found.")).toBeVisible();

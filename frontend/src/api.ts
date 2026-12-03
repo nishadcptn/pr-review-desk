@@ -199,6 +199,7 @@ export interface ReviewImpact {
   component_count: number;
   components: { name: string; files: number }[];
   signals: { label: string; paths: string[] }[];
+  python_imports?: { limited: boolean; references: { path: string; line: number; changed_path: string }[] };
 }
 
 export interface JiraAssessment {
