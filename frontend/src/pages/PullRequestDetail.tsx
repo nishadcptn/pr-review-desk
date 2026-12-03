@@ -20,6 +20,7 @@ interface Detail {
   project: { id: number; name: string; require_own_github: boolean };
   permissions: Permission[];
   chat_enabled?: boolean;
+  related_pull_requests?: { id: number; number: number; title: string; overlap_count: number; paths: string[]; dependency_paths?: string[] }[];
 }
 
 const TABS: { key: FindingStatus; label: string }[] = [
@@ -157,6 +158,25 @@ export default function PullRequestDetail() {
       <ApproveDialog open={approving} onClose={() => setApproving(false)} pr={pr} project={data.project} pending={counts.pending} onDone={reload} />
       <GitHubStatus pr={pr} pending={counts.pending} />
       <ReviewSummary pr={pr} latest={latest} />
+      {!!data.related_pull_requests?.length && (
+        <details className="mt-4 rounded-lg border border-border bg-panel p-4 text-sm">
+          <summary className="cursor-pointer font-medium">Overlapping pull requests</summary>
+          <p className="mt-2 text-muted">These open pull requests changed some of the same paths in their latest reviewed commits.</p>
+          <ul className="mt-2 space-y-2">
+            {data.related_pull_requests.map((related) => (
+              <li key={related.id}>
+                <Link className="text-accent hover:underline" to={`/pulls/${related.id}`}>
+                  #{related.number} {related.title}
+                </Link>
+                <p className="break-words text-xs text-muted">
+                  {related.overlap_count} {related.overlap_count === 1 ? "shared path" : "shared paths"} · {related.paths.join(", ")}
+                  {!!related.dependency_paths?.length && ` · Shared dependency files: ${related.dependency_paths.join(", ")}`}
+                </p>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
       <PullRequestDiff key={pr.id} pr={pr} findings={data.findings} />
       {data.chat_enabled && <PullRequestChat key={pr.id} prId={pr.id} headSha={pr.head_sha} />}
 

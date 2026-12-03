@@ -14,7 +14,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import access, ai_usage, auth, config, db, github, jira, manage, pr_chat, review_mcp, review_providers
+from . import access, ai_usage, auth, config, db, github, jira, manage, pr_chat, repository_intelligence, review_mcp, review_providers
 from .access import LOCAL_USER, User, audit, in_list, load_user, project_of, require, scope_ids
 from .review_rules import ReviewRules, for_api
 from .service import (
@@ -636,6 +636,7 @@ async def get_pr(request: Request, pr_id: int):
             "require_own_github": bool(project["require_own_github"]),
         },
         "permissions": access.permissions(user, project),
+        "related_pull_requests": repository_intelligence.overlaps(pr_id, project["id"]),
         "chat_enabled": config.PR_CHAT_ENABLED and "triage" in access.permissions(user, project),
     }
 
