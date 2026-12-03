@@ -970,6 +970,23 @@ def restore(request: Request, finding_id: int):
     return finding
 
 
+@app.get("/api/repos/{repo_id}/historical-candidates")
+def get_historical_candidates(
+    request: Request, repo_id: int, paths: Annotated[list[str], Query(min_length=1, max_length=5)],
+    before: date | None = None,
+):
+    project_id = project_of("repo", repo_id)
+    require(current(request), project_id, "view")
+    if any(not path.strip() or len(path) > 512 for path in paths):
+        raise HTTPException(422, "Enter up to five repository-relative paths")
+    rows = repository_intelligence.historical_candidates(
+        repo_id, project_id, list(dict.fromkeys(paths)), before.isoformat() if before else None,
+    )
+    for row in rows:
+        row["paths"] = sorted(json.loads(row["paths"]))
+    return rows
+
+
 @app.get("/api/history")
 async def history(request: Request, project_id: int | None = None, limit: int = 200):
     scope = in_list(scope_ids(current(request), project_id))

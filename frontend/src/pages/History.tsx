@@ -1,9 +1,76 @@
+import { useState } from "react";
 import { Link } from "react-router-dom";
 import { ExternalLink, History as HistoryIcon } from "lucide-react";
-import { useApi, withProject, type HistoryItem } from "../api";
-import { Badge, Card, EmptyState, ErrorBanner, LoadingBlock, PageHeader, SeverityBadge } from "../components/ui";
+import { useApi, withProject, type HistoryItem, type Repo } from "../api";
+import { Badge, Button, Card, EmptyState, ErrorBanner, LoadingBlock, PageHeader, SeverityBadge, inputClass } from "../components/ui";
 import { timeAgo } from "../format";
 import { useSession } from "../session";
+
+interface HistoricalCandidate {
+  id: number;
+  number: number;
+  title: string;
+  merged_at: string | null;
+  head_sha: string;
+  paths: string[];
+}
+
+function HistoricalInvestigation({ projectId }: { projectId: number | null }) {
+  const { data: repos } = useApi<Repo[]>(withProject("/repos", projectId), 0);
+  const [repo, setRepo] = useState("");
+  const [paths, setPaths] = useState("");
+  const [before, setBefore] = useState("");
+  const [query, setQuery] = useState<string | null>(null);
+  const { data, error } = useApi<HistoricalCandidate[]>(query, 0);
+  const files = paths.split("\n").map((path) => path.trim()).filter(Boolean);
+  return (
+    <details className="mb-4 rounded-lg border border-border bg-panel p-4 text-sm">
+      <summary className="cursor-pointer font-medium">Investigate a regression</summary>
+      <p className="mt-2 text-muted">Find merged PRs that touched the affected files. A path match identifies a candidate for investigation. Results cover reviewed commits recorded by PR Review Desk.</p>
+      <form className="mt-3 space-y-2" onSubmit={(event) => {
+        event.preventDefault();
+        if (!repo || !files.length || files.length > 5) return;
+        const params = new URLSearchParams();
+        files.forEach((path) => params.append("paths", path));
+        if (before) params.set("before", before);
+        setQuery(`/repos/${repo}/historical-candidates?${params}`);
+      }}>
+        <div className="flex flex-wrap gap-2">
+          <label>
+            Repository
+            <select className={inputClass} value={repo} onChange={(event) => { setRepo(event.target.value); setQuery(null); }}>
+              <option value="">Choose a repository</option>
+              {repos?.map((item) => <option key={item.id} value={item.id}>{item.full_name}</option>)}
+            </select>
+          </label>
+          <label>
+            Regression observed by
+            <input className={inputClass} type="date" value={before} onChange={(event) => setBefore(event.target.value)} />
+          </label>
+        </div>
+        <label className="block">
+          Affected files, one per line (up to five)
+          <textarea className={inputClass} rows={3} maxLength={2560} value={paths} onChange={(event) => setPaths(event.target.value)} />
+        </label>
+        <Button type="submit" size="sm" disabled={!repo || !files.length || files.length > 5 || files.some((file) => file.length > 512)}>
+          Find candidate PRs
+        </Button>
+      </form>
+      {error && <ErrorBanner>{error}</ErrorBanner>}
+      {query && !data && !error && <LoadingBlock />}
+      {data?.length === 0 && <p className="mt-2 text-muted">No indexed merged PRs matched these paths.</p>}
+      {!!data?.length && <ul className="mt-3 space-y-2">
+        {data.map((candidate) => (
+          <li key={candidate.id} className="break-words">
+            <Link className="font-medium hover:text-accent" to={`/pulls/${candidate.id}`}>#{candidate.number} {candidate.title}</Link>
+            <p className="text-xs text-muted">Reviewed commit {candidate.head_sha.slice(0, 8)} · {candidate.merged_at ? `merged ${timeAgo(candidate.merged_at)}` : "merge date unavailable"}</p>
+            <ul className="text-xs text-muted">{candidate.paths.map((path) => <li key={path}><code>{path}</code></li>)}</ul>
+          </li>
+        ))}
+      </ul>}
+    </details>
+  );
+}
 
 export default function History() {
   const { me, projectId } = useSession();
@@ -12,6 +79,7 @@ export default function History() {
   return (
     <>
       <PageHeader title="History" description={`Every finding ${me.auth_enabled ? "that was" : "you"} accepted or declined.`} />
+      <HistoricalInvestigation key={projectId ?? "all"} projectId={projectId} />
       {error && <ErrorBanner>{error}</ErrorBanner>}
       <Card>
         {!data ? (
