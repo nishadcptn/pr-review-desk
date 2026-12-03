@@ -403,7 +403,6 @@ class Service:
                     paths = [item["filename"] for item in external_files]
                 lines = github.commentable_lines(diff)
                 impact = review_impact.analyze(paths)
-                proposed_checks = qa_plan.generate(paths, impact)
                 provider = review_providers.get_provider(config.REVIEW_PROVIDER)
                 prompt = reviewer.build_prompt(
                     full_name, live, diff, paths,
@@ -413,6 +412,7 @@ class Service:
                 result = ai_usage.run(config.REVIEW_PROVIDER, "review", provider.review, review_providers.ReviewRequest(
                     worktree, prompt, model, effort if provider.capabilities.accepts_effort else "", source == "github",
                 ))
+            proposed_checks = qa_plan.validate(result.qa_plan, paths)
             verified, verification = review_verification.check(result.findings, diff)
             jira_assessment = jira.assess(pr["review_project_id"], live, diff, provider, model)
 

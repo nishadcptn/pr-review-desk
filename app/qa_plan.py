@@ -1,65 +1,53 @@
-"""Generate a proposed QA checklist from changed files and review evidence."""
+"""Validate proposed QA scenarios against the files in the reviewed snapshot."""
 
-from pathlib import PurePosixPath
+CATEGORIES = ("Functional", "Regression", "Negative", "Edge case", "Security", "Needs confirmation")
+
+CHECKS_SCHEMA = {
+    "type": "array",
+    "items": {
+        "type": "object",
+        "properties": {
+            "category": {"type": "string", "enum": list(CATEGORIES)},
+            "scenario": {"type": "string"},
+            "setup": {"type": "string"},
+            "steps": {"type": "array", "items": {"type": "string"}},
+            "expected": {"type": "string"},
+            "paths": {"type": "array", "items": {"type": "string"}},
+        },
+        "required": ["category", "scenario", "setup", "steps", "expected", "paths"],
+    },
+}
 
 
-def generate(paths: list[str], impact: dict) -> list[dict]:
-    files = sorted(set(paths))
-    if not files:
+def _text(value: object, limit: int = 500) -> str:
+    return value.strip()[:limit] if isinstance(value, str) else ""
+
+
+def validate(raw: object, paths: list[str]) -> list[dict]:
+    if not paths or not isinstance(raw, list):
         return []
-    source = [p for p in files if PurePosixPath(p).suffix not in (".md", ".txt", ".rst")]
-    examples = (source or files)[:4]
-    checks = [
-        {
-            "category": "Functional",
-            "scenario": "Exercise the changed behavior with a representative valid input.",
-            "expected": "The result matches the intended behavior and the expected state changes.",
-            "paths": examples,
-        },
-        {
-            "category": "Regression",
-            "scenario": "Repeat a previously supported workflow that calls the changed code.",
-            "expected": "Existing callers receive compatible results and unaffected state remains intact.",
-            "paths": examples,
-        },
-        {
-            "category": "Negative",
-            "scenario": "Submit an invalid or incomplete input to the changed workflow.",
-            "expected": "The workflow reports a clear failure and leaves state consistent.",
-            "paths": examples,
-        },
-        {
-            "category": "Edge case",
-            "scenario": "Exercise empty and boundary-sized inputs where the changed code accepts collections or text.",
-            "expected": "The result follows the documented limits and handles empty values predictably.",
-            "paths": examples,
-        },
-        {
-            "category": "Security",
-            "scenario": "Check that the changed workflow honors its existing permission and data handling rules.",
-            "expected": "Access stays within the caller's permissions and sensitive data is absent from output and logs.",
-            "paths": examples,
-        },
-    ]
-    tailored = {
-        "Authentication and authorization": (
-            "Security", "Compare behavior for an authorized user and a user without the required role.",
-            "Only the authorized user can complete the workflow. Both responses respect data visibility rules.",
-        ),
-        "Data and migrations": (
-            "Regression", "Upgrade a representative database from the previous supported release.",
-            "Existing records remain readable, and the upgraded schema supports the new workflow.",
-        ),
-        "Deployment and automation": (
-            "Regression", "Run the changed build or deployment step in a disposable environment.",
-            "The documented build completes and produces the expected artifacts.",
-        ),
-        "Dependency changes": (
-            "Regression", "Install from the updated lockfiles and exercise the updated dependency's callers.",
-            "A clean install resolves the expected versions and caller behavior remains compatible.",
-        ),
-    }
-    for signal in impact["signals"]:
-        category, scenario, expected = tailored[signal["label"]]
-        checks.append({"category": category, "scenario": scenario, "expected": expected, "paths": signal["paths"]})
+    changed = set(paths)
+    checks = []
+    seen = set()
+    for item in raw[:12]:
+        if not isinstance(item, dict) or item.get("category") not in CATEGORIES:
+            continue
+        scenario = _text(item.get("scenario"), 180)
+        setup = _text(item.get("setup"))
+        expected = _text(item.get("expected"))
+        steps = item.get("steps")
+        references = item.get("paths")
+        if not isinstance(steps, list) or not isinstance(references, list):
+            continue
+        steps = [step for value in steps[:8] if (step := _text(value))]
+        evidence = list(dict.fromkeys(path for path in references[:12] if isinstance(path, str) and path in changed))[:4]
+        if not (scenario and setup and expected and steps and evidence) or scenario.casefold() in seen:
+            continue
+        seen.add(scenario.casefold())
+        checks.append({
+            "category": item["category"], "scenario": scenario, "setup": setup,
+            "steps": steps, "expected": expected, "paths": evidence,
+        })
+        if len(checks) == 6:
+            break
     return checks

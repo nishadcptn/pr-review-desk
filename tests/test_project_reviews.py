@@ -1,5 +1,6 @@
 """Project review policies at the polling and review service boundaries."""
 
+import json
 from contextlib import nullcontext
 from unittest.mock import Mock
 
@@ -89,14 +90,24 @@ def test_review_resolves_project_overrides_and_records_auth_mode(
     monkeypatch.setattr(github, "pr_worktree", Mock(return_value=nullcontext((tmp_path, head_sha))))
     monkeypatch.setattr(github, "local_diff", Mock(return_value=""))
     monkeypatch.setattr(github, "changed_files", Mock(return_value=["app/auth.py"]))
+    check = {
+        "category": "Functional",
+        "scenario": "Sign in with a valid invitation",
+        "setup": "Create a test invitation.",
+        "steps": ["Open the invitation link.", "Sign in with the invited account."],
+        "expected": "The invited account can open its project.",
+        "paths": ["app/auth.py"],
+    }
     run = Mock(return_value={
         "summary": "Looks good", "findings": [], "cost_usd": 0.01, "duration_ms": 42, "claude_auth": "api_key",
+        "qa_plan": [check],
     })
     monkeypatch.setattr(reviewer, "run_review", run)
 
     Service().review_pr(pr_id)
 
     run.assert_called_once()
+    assert json.loads(db.row("SELECT qa_plan FROM reviews WHERE pr_id = ? ORDER BY id DESC LIMIT 1", (pr_id,))["qa_plan"]) == [check]
     assert run.call_args.args[0] == tmp_path
     assert run.call_args.kwargs == {"model": expected_model, "effort": expected_effort}
     assert db.row("SELECT status, claude_auth FROM reviews WHERE pr_id = ? ORDER BY id DESC LIMIT 1", (pr_id,)) == {

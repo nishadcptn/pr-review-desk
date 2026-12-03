@@ -1,17 +1,25 @@
-from app import qa_plan, review_impact
+from app import qa_plan
 
 
-def test_qa_plan_covers_five_test_types_and_uses_path_evidence():
-    paths = ["app/auth.py", "app/migrations/003.sql", "README.md"]
-    checks = qa_plan.generate(paths, review_impact.analyze(paths))
-    assert {check["category"] for check in checks} == {
-        "Functional", "Regression", "Negative", "Edge case", "Security",
+def test_qa_plan_keeps_actionable_scenarios_with_verified_paths():
+    check = {
+        "category": "Functional",
+        "scenario": "Move an appointment to a free time slot",
+        "setup": "Create an appointment at 10:00 AM.",
+        "steps": ["Change the appointment to 11:00 AM.", "Save and refresh the schedule."],
+        "expected": "The appointment appears once at 11:00 AM and 10:00 AM is free.",
+        "paths": ["app/schedule.py"],
     }
-    for check in checks:
-        assert check["scenario"] and check["expected"]
-        assert set(check["paths"]) <= set(paths)
-    assert any(check["paths"] == ["app/migrations/003.sql"] and "Upgrade" in check["scenario"] for check in checks)
+    raw = [
+        None,
+        {**check, "steps": ["", 1]},
+        {**check, "paths": ["unchanged.py"]},
+        {**check, "paths": ["app/schedule.py", None, "app/schedule.py", "unchanged.py"]},
+        {**check, "scenario": check["scenario"].upper()},
+    ]
+    assert qa_plan.validate(raw, ["app/schedule.py"]) == [check]
 
 
-def test_qa_plan_does_not_invent_evidence_for_empty_diff():
-    assert qa_plan.generate([], review_impact.analyze([])) == []
+def test_qa_plan_is_empty_without_a_valid_response_or_snapshot_evidence():
+    assert qa_plan.validate(None, ["app/schedule.py"]) == []
+    assert qa_plan.validate([{"category": "Functional"}], []) == []
