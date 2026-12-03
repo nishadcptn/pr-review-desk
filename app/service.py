@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 from time import time
 from uuid import uuid4
 
-from . import ai_usage, config, db, github, jira, qa_plan, review_impact, review_providers, review_rules, review_verification, reviewer
+from . import ai_usage, config, db, github, jira, qa_plan, repository_intelligence, review_impact, review_providers, review_rules, review_verification, reviewer
 
 log = logging.getLogger("pr_reviewer")
 
@@ -401,6 +401,7 @@ class Service:
                 stored = self._write_findings(
                     conn, pr_id, review_id, head_sha, findings, lines, scopes=(project_rules, repo_rules),
                 )
+                repository_intelligence.index_paths(conn, review_id, paths)
                 conn.execute(
                     "UPDATE reviews SET status = 'done', lease_until = NULL, summary = ?, finding_count = ?, impact = ?, "
                     "jira_assessment = ?, qa_plan = ?, verification = ?, "

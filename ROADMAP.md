@@ -21,8 +21,8 @@ Feature PRs target `release/roadmap-v1`; final release requires maintainer revie
 - [x] Multi-agent verification — Merged
 - [x] Usage budgets and observability — Merged
 - [x] Pinned CLI versions — Merged
-- [ ] Read-only MCP server — In Progress
-- [ ] Repository intelligence and cross-PR analysis
+- [x] Read-only MCP server — Merged
+- [ ] Repository intelligence and cross-PR analysis — In Progress
 - [ ] Human-approved multi-file fixes
 - [ ] GitLab and Bitbucket adapters
 

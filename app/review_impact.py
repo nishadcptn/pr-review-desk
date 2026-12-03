@@ -5,13 +5,18 @@ from pathlib import PurePosixPath
 
 _DEPENDENCIES = {
     "package.json", "package-lock.json", "pnpm-lock.yaml", "yarn.lock", "uv.lock",
-    "pyproject.toml", "requirements.txt", "go.mod", "go.sum", "Cargo.toml", "Cargo.lock",
+    "pyproject.toml", "requirements.txt", "go.mod", "go.sum", "cargo.toml", "cargo.lock",
 }
 _RULES = {
     "Authentication and authorization": ("auth", "access", "permissions", "session", "oauth", "rbac"),
     "Data and migrations": ("migration", "migrations", "schema", "db", "database"),
     "Deployment and automation": (".github", "docker", "dockerfile", "deploy", "deployment", "terraform", "k8s"),
 }
+
+
+def is_dependency_manifest(path: str) -> bool:
+    filename = PurePosixPath(path).name.lower()
+    return filename in _DEPENDENCIES or filename.startswith("requirements-")
 
 
 def analyze(paths: list[str]) -> dict:
@@ -23,7 +28,7 @@ def analyze(paths: list[str]) -> dict:
         tokens = {segment for part in parts for segment in part.replace("-", ".").replace("_", ".").split(".")}
         tokens.update(parts)
         categories = [label for label, terms in _RULES.items() if tokens.intersection(terms)]
-        if parts and (parts[-1] in _DEPENDENCIES or parts[-1].startswith("requirements-")):
+        if is_dependency_manifest(path):
             categories.append("Dependency changes")
         for category in categories:
             evidence = signals.setdefault(category, [])

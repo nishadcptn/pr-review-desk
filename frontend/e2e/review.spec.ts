@@ -61,6 +61,7 @@ test("requests a review and submits an explicit finding decision", async ({ page
         approved_by: [], changes_requested_by: [],
       },
       project, permissions, activity: [], chat_enabled: true,
+      related_pull_requests: [{ id: 11, number: 25, title: "Related PR", overlap_count: 1, paths: ["src/parser.py"] }],
       reviews: [{
         id: 1, status: "done", head_sha: sha, summary: "The parser accepts empty input.",
         verification: { status: "done", checked: 2, withheld: 1 },
@@ -102,6 +103,9 @@ test("requests a review and submits an explicit finding decision", async ({ page
   await page.getByText("Proposed QA test plan", { exact: true }).click();
   await expect(page.getByText(/These tests have not been run/)).toBeVisible();
   await expect(page.getByText(/Existing records remain readable/)).toBeVisible();
+  await page.getByText("Overlapping pull requests", { exact: true }).click();
+  await expect(page.getByRole("link", { name: "#25 Related PR" })).toHaveAttribute("href", "/pulls/11");
+  await expect(page.getByText(/1 shared path.*src\/parser.py/)).toBeVisible();
   const diff = page.getByRole("button", { name: /changed files/ });
   await expect(diff).toHaveAttribute("aria-expanded", "false");
   await diff.focus();

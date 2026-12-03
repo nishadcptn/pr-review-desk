@@ -53,6 +53,12 @@ CREATE TABLE IF NOT EXISTS reviews (
     finished_at     TEXT
 );
 
+CREATE TABLE IF NOT EXISTS review_paths (
+    review_id  INTEGER NOT NULL REFERENCES reviews(id) ON DELETE CASCADE,
+    path       TEXT NOT NULL,
+    PRIMARY KEY (review_id, path)
+);
+
 CREATE TABLE IF NOT EXISTS ai_usage (
     id           INTEGER PRIMARY KEY,
     day          TEXT NOT NULL,

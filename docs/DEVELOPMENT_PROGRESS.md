@@ -115,3 +115,8 @@
 
 - Task 19 merged through PR #39 at c2c75a4a39c67e6990ef118885acf4c93b4f1972. Backend, frontend, package, Docker and secret checks passed in GitHub.
 - Task 20 adds a disabled-by-default, project-scoped read-only MCP endpoint. 143 backend tests and Ruff passed locally.
+
+## Task 21 continuation
+
+- Task 20 merged through PR #40 at b51bfa1d7217e6b20d9ac6958c124d90a11143cf.
+- Task 21 indexes review snapshot paths and displays bounded overlaps with other reviewed open PRs in the same repository. 144 backend tests, Ruff, production build and five Chromium tests passed.
