@@ -84,3 +84,18 @@ def test_merge_risk_does_not_equate_missing_test_changes_with_missing_coverage()
     assessment = review_impact.assess_merge_risk(paths, review_impact.analyze(paths), [])
     assert assessment["level"] == "standard"
     assert "Test execution and coverage are unknown." in assessment["reasons"]
+
+
+def test_documentation_drift_points_to_unchanged_docs_and_changed_code(tmp_path):
+    github.git("init", cwd=tmp_path)
+    (tmp_path / "README.md").write_text("See `app/config.py` and `PRR_MODEL` here.\n")
+    (tmp_path / "other.md").write_text("See `PRR_MODEL_LIMIT` here.\n")
+    (tmp_path / "changed.md").write_text("See `app/config.py` here.\n")
+    github.git("add", ".", cwd=tmp_path)
+    github.git("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-m", "snapshot", cwd=tmp_path)
+    head = github.git("rev-parse", "HEAD", cwd=tmp_path).strip()
+    diff = 'diff --git a/app/config.py b/app/config.py\n+++ b/app/config.py\n+os.getenv("PRR_MODEL")\n'
+    assert review_impact.documentation_drift(tmp_path, head, ["app/config.py", "changed.md"], diff) == [
+        {"path": "README.md", "line": 1, "changed_path": "app/config.py", "reference": "app/config.py"},
+        {"path": "README.md", "line": 1, "changed_path": "app/config.py", "reference": "PRR_MODEL"},
+    ]

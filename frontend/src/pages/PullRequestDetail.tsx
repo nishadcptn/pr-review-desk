@@ -386,6 +386,20 @@ function ImpactSummary({ impact }: { impact: ReviewImpact }) {
             </ul>
           </div>
         )}
+        {!!impact.documentation_drift?.length && (
+          <div>
+            <p className="font-medium">Documentation to check for drift</p>
+            <p className="text-muted">These unchanged docs reference changed code or settings.</p>
+            <ul className="mt-1 space-y-1">
+              {impact.documentation_drift.map(({ path, line, changed_path, reference }) => (
+                <li key={JSON.stringify([path, line, reference])} className="break-words">
+                  <code>{path}:{line}</code> references <code>{reference}</code>
+                  {reference !== changed_path && <> from <code>{changed_path}</code></>}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
         {impact.python_imports && (
           <div>
             <p className="font-medium">Direct Python imports in unchanged files</p>

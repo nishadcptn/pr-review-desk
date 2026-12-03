@@ -409,6 +409,9 @@ class Service:
                     imports = review_impact.python_imports(worktree, head_sha, paths)
                     if imports is not None:
                         impact["python_imports"] = imports
+                    documentation = review_impact.documentation_drift(worktree, head_sha, paths, diff)
+                    if documentation:
+                        impact["documentation_drift"] = documentation
                 provider = review_providers.get_provider(config.REVIEW_PROVIDER)
                 prompt = reviewer.build_prompt(
                     full_name, live, diff, paths,

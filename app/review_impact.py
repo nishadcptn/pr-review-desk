@@ -1,6 +1,7 @@
 """Derive review impact cues from changed paths at a fixed snapshot."""
 
 import ast
+import re
 from collections import Counter
 from pathlib import Path, PurePosixPath
 from time import monotonic
@@ -150,3 +151,53 @@ def assess_merge_risk(paths: list[str], impact: dict, findings: list[dict]) -> d
     reasons.append("Test execution and coverage are unknown.")
     level = "elevated" if high or security or labels & elevated_signals else "standard"
     return {"level": level, "reasons": reasons}
+
+
+_DOC_SUFFIXES = {".md", ".rst", ".adoc"}
+_SETTING = re.compile(r"""['"]([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)['"]""")
+_GREP_LINE = re.compile(r"([^\0]+)\0([0-9]+)\0([^\n]*)\n")
+
+
+def documentation_drift(worktree: Path, head: str, paths: list[str], diff: str) -> list[dict]:
+    """Return exact code and setting references in unchanged documentation."""
+    changed = set(paths)
+    evidence = {
+        path: path for path in sorted(changed)
+        if "/" in path and PurePosixPath(path).suffix and PurePosixPath(path).suffix.lower() not in _DOC_SUFFIXES
+        and not any(char.isspace() for char in path)
+    }
+    source = ""
+    for line in diff[:500_000].splitlines():
+        if line.startswith("diff --git "):
+            source = ""
+        elif line.startswith("+++ b/"):
+            candidate = line[6:].rstrip("\t")
+            source = candidate if candidate in changed and PurePosixPath(candidate).suffix.lower() not in _DOC_SUFFIXES else ""
+        elif source and line.startswith(("+", "-")) and not line.startswith(("+++", "---")):
+            for setting in _SETTING.findall(line):
+                evidence.setdefault(setting, source)
+
+    terms = sorted(evidence)[:32]
+    if not terms:
+        return []
+    flags = [argument for term in terms for argument in ("-e", term)]
+    try:
+        output = github.git(
+            "grep", "-n", "-z", "-I", "-F", "-m", "8", *flags, head,
+            "--", "*.md", "*.rst", "*.adoc", cwd=worktree, timeout=3,
+        )
+    except (github.GitHubError, UnicodeError):
+        return []
+
+    pattern = re.compile(r"(?<![\w./-])(?:" + "|".join(map(re.escape, terms)) + r")(?![\w/-]|\.[\w])")
+    references = []
+    for match in _GREP_LINE.finditer(output):
+        location, number, content = match.groups()
+        path = location.partition(":")[2]
+        if not path or path in changed:
+            continue
+        for term in dict.fromkeys(hit.group() for hit in pattern.finditer(content)):
+            references.append({"path": path, "line": int(number), "changed_path": evidence[term], "reference": term})
+            if len(references) == 12:
+                return references
+    return references
