@@ -35,7 +35,7 @@ Run it on your own machine with one command, `npx pr-review-desk`, using the `gh
 - **Review the changes in context.** Browse highlighted diffs with inline findings, search and filter the paginated inbox, compare overlapping PR paths, and see merge risk evidence, direct Python import references for GitHub reviews, and proposed manual QA scenarios with setup, steps, and expected results.
 - **Refine reviews.** Set project and repository rules, track findings across commits, record feedback, and optionally enable PR chat, Jira acceptance criteria, or a second verification pass.
 - **Control usage and access.** Limit concurrent workers and daily AI operations, inspect usage, and optionally expose a project-scoped read-only MCP endpoint.
-- **Preview fixes.** Combine compatible suggestions into a multi-file diff and explicitly approve applying it to a separate GitHub branch.
+- **Preview fixes.** Combine compatible suggestions into a multi-file diff and explicitly approve applying it to a separate GitHub branch. Once applied, you can explicitly open a draft follow-up PR against the original PR branch.
 - **Light and dark.** Follows your system, or pick a theme at the top right.
 - **Low API cost.** It polls GitHub with your login and fetches activity in batches, only for PRs that changed.
 
