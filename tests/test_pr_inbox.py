@@ -1,3 +1,5 @@
+import json
+
 from app import db
 from tests.conftest import add_member, make_pr, make_project, make_user, sign_in
 
@@ -39,3 +41,16 @@ def test_inbox_filters_and_author_facets_are_scoped(client, auth_on):
     assert results["authors"] == [{"author": "alice", "count": 1}]
     assert client.get("/api/prs?page=1&q=acme/private").json()["items"] == []
     assert client.get("/api/prs?page=0").status_code == 422
+
+
+def test_inbox_only_shows_risk_for_the_current_reviewed_commit(client):
+    pr_id = make_pr(make_project("Team"))["pr_id"]
+    risk = {"level": "elevated", "reasons": ["Security review findings: 1."]}
+    db.execute("UPDATE pull_requests SET head_sha = 'reviewed' WHERE id = ?", (pr_id,))
+    db.execute(
+        "INSERT INTO reviews (pr_id, head_sha, status, started_at, impact) VALUES (?, ?, 'done', ?, ?)",
+        (pr_id, "reviewed", "2026-12-03", json.dumps({"merge_risk": risk})),
+    )
+    assert client.get("/api/prs?page=1").json()["items"][0]["merge_risk"] == risk
+    db.execute("UPDATE pull_requests SET head_sha = 'new' WHERE id = ?", (pr_id,))
+    assert client.get("/api/prs?page=1").json()["items"][0]["merge_risk"] is None

@@ -123,3 +123,30 @@ def python_imports(worktree: Path, head: str, paths: list[str]) -> dict | None:
                 if reference not in references:
                     references.append(reference)
     return result
+
+
+def assess_merge_risk(paths: list[str], impact: dict, findings: list[dict]) -> dict | None:
+    """Summarize evidence for the reviewed commit without inferring test coverage."""
+    if not paths and not findings:
+        return None
+    reasons = []
+    high = sum(finding.get("severity") == "high" for finding in findings)
+    security = sum(finding.get("category") == "security" for finding in findings)
+    if high:
+        reasons.append(f"High-severity review findings: {high}.")
+    if security:
+        reasons.append(f"Security review findings: {security}.")
+    elevated_signals = {"Authentication and authorization", "Data and migrations"}
+    labels = {signal["label"] for signal in impact["signals"]}
+    for label in sorted(labels):
+        reasons.append(f"Changed paths indicate {label.lower()}.")
+    tests_changed = any(
+        any(part in {"test", "tests", "__tests__"} for part in PurePosixPath(path.lower()).parts[:-1])
+        or PurePosixPath(path.lower()).name.startswith("test_")
+        or any(marker in PurePosixPath(path.lower()).name for marker in ("_test.", ".test.", ".spec."))
+        for path in paths
+    )
+    reasons.append("Test files changed." if tests_changed else "No test files identified in the diff.")
+    reasons.append("Test execution and coverage are unknown.")
+    level = "elevated" if high or security or labels & elevated_signals else "standard"
+    return {"level": level, "reasons": reasons}

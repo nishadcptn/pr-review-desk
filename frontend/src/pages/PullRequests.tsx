@@ -193,7 +193,13 @@ export default function PullRequests() {
                       <span className="truncate text-sm font-medium">{pr.title}</span>
                       {!!pr.new_review && <NewReviewBadge />}
                       <PrStateChips pr={pr} />
+                      {pr.merge_risk?.level === "elevated" && (
+                        <span className="text-xs font-medium">Elevated merge risk</span>
+                      )}
                     </div>
+                    {pr.merge_risk?.level === "elevated" && pr.merge_risk.reasons[0] && (
+                      <p className="mt-1 break-words text-xs text-muted">{pr.merge_risk.reasons[0]}</p>
+                    )}
                     <div className="mt-1 flex min-w-0 items-center gap-2 text-xs text-muted">
                       {pr.provider && pr.provider !== "github" ? <span>{pr.author}</span> : <AuthorChip login={pr.author} me={me} />}
                       <span className="truncate">

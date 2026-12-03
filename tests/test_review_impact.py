@@ -60,3 +60,27 @@ def test_python_imports_uses_unchanged_files_from_the_reviewed_commit(tmp_path):
             {"path": "src/billing/handler.py", "line": 1, "changed_path": "src/billing/invoice.py"},
         ],
     }
+
+
+def test_merge_risk_reports_findings_path_signals_and_unknown_test_coverage():
+    paths = ["app/auth.py", "tests/test_auth.py"]
+    assessment = review_impact.assess_merge_risk(
+        paths, review_impact.analyze(paths), [{"severity": "high", "category": "security"}],
+    )
+    assert assessment == {
+        "level": "elevated",
+        "reasons": [
+            "High-severity review findings: 1.",
+            "Security review findings: 1.",
+            "Changed paths indicate authentication and authorization.",
+            "Test files changed.",
+            "Test execution and coverage are unknown.",
+        ],
+    }
+
+
+def test_merge_risk_does_not_equate_missing_test_changes_with_missing_coverage():
+    paths = ["README.md"]
+    assessment = review_impact.assess_merge_risk(paths, review_impact.analyze(paths), [])
+    assert assessment["level"] == "standard"
+    assert "Test execution and coverage are unknown." in assessment["reasons"]
