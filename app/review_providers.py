@@ -31,6 +31,7 @@ class ReviewResult:
     cost_usd: float | None = None
     duration_ms: int | None = None
     auth_mode: str | None = None
+    qa_plan: object = None
 
 
 @dataclass(frozen=True)
@@ -62,6 +63,7 @@ class ClaudeProvider:
             cost_usd=result["cost_usd"],
             duration_ms=result["duration_ms"],
             auth_mode=result["claude_auth"],
+            qa_plan=result.get("qa_plan"),
         )
 
 
@@ -97,7 +99,7 @@ class PromptProvider:
         except (ValueError, KeyError, TypeError, IndexError, AttributeError):
             raise ReviewProviderError("Review provider did not return valid findings") from None
         return ReviewResult(str(result.get("summary", "")).strip(), findings,
-                            duration_ms=int((monotonic() - started) * 1000))
+                            duration_ms=int((monotonic() - started) * 1000), qa_plan=result.get("qa_plan"))
 
     def answer(self, prompt: str, model: str) -> str:
         try:

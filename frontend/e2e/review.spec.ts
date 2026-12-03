@@ -78,6 +78,8 @@ test("requests a review and submits an explicit finding decision", async ({ page
         verification: { status: "done", checked: 2, withheld: 1 },
         qa_plan: [{
           category: "Regression", scenario: "Upgrade a representative database.",
+          setup: "Restore a test database from the previous release.",
+          steps: ["Run the upgrade.", "Open a record created before the upgrade."],
           expected: "Existing records remain readable.", paths: ["app/db.py"],
         }],
         jira_assessment: {
@@ -104,16 +106,33 @@ test("requests a review and submits an explicit finding decision", async ({ page
   await page.getByRole("radio", { name: "Light" }).click();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
   await expect(page.getByText("Verification checked 2 findings and withheld 1.")).toBeVisible();
-  await page.getByText("Change impact", { exact: true }).click();
+  const impact = page.getByText("Change impact", { exact: true });
+  await impact.click();
   await expect(page.getByText("Changed areas from the diff")).toBeVisible();
   await expect(page.getByText("Potential impact based on paths")).toBeVisible();
-  await expect(page.locator("code").getByText("app/db.py", { exact: true })).toBeVisible();
+  await expect(impact.locator("..").getByText("app/db.py", { exact: true })).toBeVisible();
   await page.getByText("Jira acceptance criteria", { exact: true }).click();
   await expect(page.getByText("APP-12", { exact: true })).toBeVisible();
   await expect(page.getByText("No acceptance criteria found.")).toBeVisible();
-  await page.getByText("Proposed QA test plan", { exact: true }).click();
+  const qaPlan = page.getByText("Proposed QA test plan", { exact: true });
+  await qaPlan.focus();
+  await page.keyboard.press("Enter");
   await expect(page.getByText(/These tests have not been run/)).toBeVisible();
   await expect(page.getByText(/Existing records remain readable/)).toBeVisible();
+  const plan = qaPlan.locator("..");
+  await expect(plan.getByText("Run the upgrade.", { exact: true })).toBeVisible();
+  await expect(plan.getByText("app/db.py", { exact: true })).toBeHidden();
+  await plan.getByText("Technical references", { exact: true }).click();
+  await expect(plan.getByText("app/db.py", { exact: true })).toBeVisible();
+  const desktop = page.viewportSize()!;
+  await page.getByRole("radio", { name: "Dark" }).click();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(plan.getByText("Run the upgrade.", { exact: true })).toBeVisible();
+  expect(await plan.evaluate((element) => element.scrollWidth)).toBeLessThanOrEqual(
+    await plan.evaluate((element) => element.clientWidth),
+  );
+  await page.setViewportSize(desktop);
+  await page.getByRole("radio", { name: "Light" }).click();
   await page.getByText("Overlapping pull requests", { exact: true }).click();
   await expect(page.getByRole("link", { name: "#25 Related PR" })).toHaveAttribute("href", "/pulls/11");
   await expect(page.getByText(/1 shared path.*src\/parser.py/)).toBeVisible();

@@ -7,7 +7,7 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
-from . import config
+from . import config, qa_plan
 
 log = logging.getLogger("pr_reviewer")
 
@@ -18,6 +18,7 @@ FINDINGS_SCHEMA = {
     "type": "object",
     "properties": {
         "summary": {"type": "string"},
+        "qa_plan": qa_plan.CHECKS_SCHEMA,
         "findings": {
             "type": "array",
             "items": {
@@ -80,6 +81,19 @@ For each finding:
 - suggestion: if the fix is a replacement for exactly that one line, the full replacement line; otherwise an empty string (describe the fix in the body instead).
 
 Also write a 1-3 sentence summary of what the PR does and its overall risk.
+
+Propose up to six manual QA scenarios, most important first, based on the PR description and diff.
+- Use plain language and name the actual workflow and behavior the tester should verify. For API-only changes,
+  identify the public operation where supported by the evidence.
+- For each scenario, give the tester the required setup, ordered actions with representative synthetic data,
+  and a specific observable expected result. Cite the changed file paths as separate evidence.
+- Include regression, invalid-input, boundary, or permission coverage only when relevant to the change.
+- Use "Needs confirmation" for a specific open question when the intended outcome is unclear. Give the steps
+  to reproduce or observe the behavior and state what expected outcome needs confirmation.
+- Do not invent screens, roles, rules, or results. Use safe, authorized test environments and inputs.
+  Do not provide exploit payloads, attack instructions, or destructive production actions.
+- Return an empty qa_plan when the available evidence cannot support a concrete scenario. These are proposals,
+  and no test should be described as having passed or been executed.
 """
 
 
@@ -174,6 +188,7 @@ def _run_claude(
     return {
         "summary": str(output.get("summary", "")).strip(),
         "findings": [f for f in (_clean(f) for f in output.get("findings", [])) if f],
+        "qa_plan": output.get("qa_plan"),
         "cost_usd": data.get("total_cost_usd"),
         "duration_ms": data.get("duration_ms"),
         "claude_auth": "api_key" if use_api_key else "login",

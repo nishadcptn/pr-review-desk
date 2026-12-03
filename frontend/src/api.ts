@@ -209,6 +209,8 @@ export interface JiraAssessment {
 export interface QaCheck {
   category: string;
   scenario: string;
+  setup?: string;
+  steps?: string[];
   expected: string;
   paths: string[];
 }

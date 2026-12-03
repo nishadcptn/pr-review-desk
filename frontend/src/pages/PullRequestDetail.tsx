@@ -290,7 +290,7 @@ function ReviewSummary({ pr, latest }: { pr: PullRequest; latest: Review | undef
           )}
           {latest.status === "done" && latest.impact && <ImpactSummary impact={latest.impact} />}
           {latest.status === "done" && latest.jira_assessment && <JiraCriteria data={latest.jira_assessment} />}
-          {latest.status === "done" && !!latest.qa_plan?.length && <QaPlan checks={latest.qa_plan} />}
+          {latest.status === "done" && latest.qa_plan && <QaPlan checks={latest.qa_plan} />}
           {pr.reviewed_sha && pr.head_sha !== pr.reviewed_sha && pr.state === "open" && (
             <p className="mt-2 text-[13px] text-medium">New commits were pushed after this review. A new review starts automatically.</p>
           )}
@@ -306,13 +306,32 @@ function QaPlan({ checks }: { checks: QaCheck[] }) {
   return (
     <details className="mt-3 rounded-lg border border-border bg-subtle p-3 text-sm">
       <summary className="cursor-pointer font-medium">Proposed QA test plan</summary>
-      <p className="mt-2 text-muted">Generated from this review’s changes. These tests have not been run.</p>
+      <p className="mt-2 text-muted">These tests have not been run.</p>
+      {!checks.length && <p className="mt-2 text-muted">No concrete test scenarios were available for this review.</p>}
       <ol className="mt-3 space-y-3">
         {checks.map((check) => (
-          <li key={check.scenario} className="space-y-1">
-            <p className="font-medium">{check.category} · {check.scenario}</p>
-            <p className="text-muted">Expected outcome — {check.expected}</p>
-            <p className="break-words font-mono text-xs text-muted">{check.paths.join(", ")}</p>
+          <li key={check.scenario} className="space-y-2 rounded-lg border border-border p-3 break-words">
+            <p className="text-xs text-muted">{check.category}</p>
+            <h3 className="font-medium">{check.scenario}</h3>
+            {check.setup && <p><strong className="font-medium">Setup</strong> — {check.setup}</p>}
+            {!!check.steps?.length && (
+              <ol className="list-decimal space-y-1 ps-5">
+                {check.steps.map((step, index) => <li key={index}>{step}</li>)}
+              </ol>
+            )}
+            <p>
+              <strong className="font-medium">
+                {check.category === "Needs confirmation" ? "What to confirm" : "Expected result"}
+              </strong> — {check.expected}
+            </p>
+            {!!check.paths.length && (
+              <details className="text-xs text-muted">
+                <summary className="cursor-pointer">Technical references</summary>
+                <ul className="mt-1 space-y-1">
+                  {check.paths.map((path) => <li key={path}><code>{path}</code></li>)}
+                </ul>
+              </details>
+            )}
           </li>
         ))}
       </ol>
