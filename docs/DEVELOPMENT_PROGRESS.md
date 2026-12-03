@@ -130,3 +130,9 @@
 
 - Task 22 merged through PR #42 at 47367037ec848920bd8dc0b23f36c100852f1696. Its backend, browser, package, Docker and secret checks passed in GitHub.
 - Task 23 adds scoped read-only GitLab.com and Bitbucket Cloud adapters. 148 backend tests, Ruff, production build and six Chromium tests passed. Provider requests were exercised with fixtures.
+
+## Roadmap v1 integration complete
+
+- Task 23 merged through PR #43 at 6b9da6e5e4d61763b9f817975568a26b4ab7c859. All 23 feature PRs merged into release/roadmap-v1.
+- Local full validation passed 148 backend tests, Ruff, production build and six Chromium tests. Optional external integrations were exercised with fixtures.
+- The release and upgrade notes are in ROADMAP_V1_RELEASE.md. PR #21 remains open for maintainer review and final GitHub checks.
