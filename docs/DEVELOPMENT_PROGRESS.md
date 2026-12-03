@@ -120,3 +120,8 @@
 
 - Task 20 merged through PR #40 at b51bfa1d7217e6b20d9ac6958c124d90a11143cf.
 - Task 21 indexes review snapshot paths and displays bounded overlaps with other reviewed open PRs in the same repository. 144 backend tests, Ruff, production build and five Chromium tests passed.
+
+## Task 22 continuation
+
+- Task 21 merged through PR #41 at 992bf4b4800e8f33344c6fe65f1696480d2e6a88.
+- Task 22 adds opt-in previews, explicit approval, isolated fix branches and fast-forward rollback. 145 backend tests, Ruff, production build and five Chromium tests passed. GitHub writes were verified with fixtures.

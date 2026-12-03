@@ -6,7 +6,8 @@ import logging
 import shutil
 import sqlite3
 from contextlib import asynccontextmanager
-from typing import Literal
+from typing import Annotated, Literal
+from uuid import UUID
 
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
@@ -14,7 +15,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import access, ai_usage, auth, config, db, github, jira, manage, pr_chat, repository_intelligence, review_mcp, review_providers
+from . import access, ai_usage, auth, config, db, fix_proposals, github, jira, manage, pr_chat, repository_intelligence, review_mcp, review_providers
 from .access import LOCAL_USER, User, audit, in_list, load_user, project_of, require, scope_ids
 from .review_rules import ReviewRules, for_api
 from .service import (
@@ -636,6 +637,7 @@ async def get_pr(request: Request, pr_id: int):
             "require_own_github": bool(project["require_own_github"]),
         },
         "permissions": access.permissions(user, project),
+        "fix_proposals_enabled": config.FIX_PROPOSALS_ENABLED and "post" in access.permissions(user, project),
         "related_pull_requests": repository_intelligence.overlaps(pr_id, project["id"]),
         "chat_enabled": config.PR_CHAT_ENABLED and "triage" in access.permissions(user, project),
     }
@@ -673,6 +675,59 @@ def ask_pr_chat(request: Request, pr_id: int, body: AskPullRequest):
         raise HTTPException(409, str(error)) from None
     except (github.GitHubError, review_providers.ReviewProviderError, ValueError, KeyError, TypeError):
         raise HTTPException(502, "The review provider or GitHub could not answer") from None
+
+
+class PrepareFixProposal(BaseModel):
+    finding_ids: list[Annotated[int, Field(strict=True, ge=1, le=2**63 - 1)]] = Field(min_length=1, max_length=15)
+
+
+class ConfirmFixProposal(BaseModel):
+    confirmed: Literal[True]
+
+
+def _fix_access(request: Request, pr_id: int) -> tuple[User, dict]:
+    user = current(request)
+    project = require(user, project_of("pr", pr_id), "post")
+    if not config.FIX_PROPOSALS_ENABLED:
+        raise HTTPException(404, "Fix proposals are disabled")
+    return user, project
+
+
+def _fix_operation(fn, *args):
+    try:
+        return fn(*args)
+    except fix_proposals.ProposalError as error:
+        raise HTTPException(409, str(error)) from None
+    except (github.GitHubError, KeyError, TypeError, ValueError):
+        raise HTTPException(502, "GitHub could not complete the fix proposal operation") from None
+
+
+@app.get("/api/prs/{pr_id}/fix-proposals")
+def list_fix_proposals(request: Request, pr_id: int):
+    _, project = _fix_access(request, pr_id)
+    return fix_proposals.list_proposals(pr_id, project["id"])
+
+
+@app.post("/api/prs/{pr_id}/fix-proposals")
+def prepare_fix_proposal(request: Request, pr_id: int, body: PrepareFixProposal):
+    user, project = _fix_access(request, pr_id)
+    proposal = _fix_operation(fix_proposals.prepare, pr_id, project["id"], body.finding_ids)
+    audit(user, "fix.preview", project_id=project["id"], pr_id=pr_id, detail={"proposal_id": proposal["id"]})
+    return proposal
+
+
+@app.post("/api/prs/{pr_id}/fix-proposals/{proposal_id}/{action}")
+def confirm_fix_proposal(
+    request: Request, pr_id: int, proposal_id: UUID, action: Literal["apply", "rollback"], body: ConfirmFixProposal,
+):
+    user, project = _fix_access(request, pr_id)
+    poster = _poster(user, project)
+    if config.AUTH_ENABLED and not poster.token:
+        raise HTTPException(403, "Connect your own GitHub account before approving a fix")
+    operation = fix_proposals.apply if action == "apply" else fix_proposals.rollback
+    result = _fix_operation(operation, pr_id, project["id"], proposal_id.hex, poster.token)
+    audit(user, f"fix.{action}", project_id=project["id"], pr_id=pr_id, detail={"proposal_id": proposal_id.hex})
+    return result
 
 
 @app.get("/api/prs/{pr_id}/files")

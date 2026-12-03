@@ -21,6 +21,7 @@ test("requests a review and submits an explicit finding decision", async ({ page
   let status = "pending";
   let review = "done";
   let turns: object[] = [];
+  let proposals: object[] = [];
   await page.route("**/api/**", async (route) => {
     const request = route.request();
     const path = new URL(request.url()).pathname;
@@ -30,6 +31,16 @@ test("requests a review and submits an explicit finding decision", async ({ page
       service_github_user: "reviewer", projects: [project],
     } });
     if (path === "/api/status") return route.fulfill({ json: { gh_user: "reviewer", queued: 0 } });
+    if (path === "/api/prs/7/fix-proposals") {
+      if (request.method() === "GET") return route.fulfill({ json: proposals });
+      expect(request.postDataJSON()).toEqual({ finding_ids: [8] });
+      const proposal = {
+        id: "proposal", head_sha: sha, patch: "-old\n+new", branch: "pr-review-desk/fix-example",
+        applied_sha: null, rolled_back: 0,
+      };
+      proposals = [proposal];
+      return route.fulfill({ json: proposal });
+    }
     if (path === "/api/prs/7/chat") {
       if (request.method() === "GET") return route.fulfill({ json: turns });
       expect(request.method()).toBe("POST");
@@ -60,7 +71,7 @@ test("requests a review and submits an explicit finding decision", async ({ page
         head_ref: "parse", base_ref: "main", head_sha: sha, review_status: review,
         approved_by: [], changes_requested_by: [],
       },
-      project, permissions, activity: [], chat_enabled: true,
+      project, permissions, activity: [], chat_enabled: true, fix_proposals_enabled: true,
       related_pull_requests: [{ id: 11, number: 25, title: "Related PR", overlap_count: 1, paths: ["src/parser.py"] }],
       reviews: [{
         id: 1, status: "done", head_sha: sha, summary: "The parser accepts empty input.",
@@ -80,7 +91,7 @@ test("requests a review and submits an explicit finding decision", async ({ page
       }],
       findings: [{
         id: 8, title: "Handle empty input", body: "Cover the empty case.", status, lifecycle: "persistent",
-        severity: "medium", path: "parser.py", line: 2, in_diff: 1, head_sha: sha,
+        severity: "medium", path: "parser.py", line: 2, in_diff: 1, head_sha: sha, suggestion: "return None",
         comment_url: status === "posted" ? "https://github.com/example/tool/pull/24#discussion_r1" : null,
       }],
     } });
@@ -118,6 +129,13 @@ test("requests a review and submits an explicit finding decision", async ({ page
   await expect(page.getByRole("main")).toBeVisible();
   const result = await new AxeBuilder({ page }).include("main").withTags(["wcag2a"]).analyze();
   expect(result.violations.map(({ id }) => id)).toEqual([]);
+
+  await page.getByRole("button", { name: "Fix proposals", exact: true }).click();
+  await page.getByRole("checkbox", { name: /parser.py:2/ }).check();
+  await page.getByRole("button", { name: "Preview selected fixes" }).click();
+  await page.getByText("pr-review-desk/fix-example · Preview").click();
+  await expect(page.getByLabel("Proposed diff")).toContainText("+new");
+  await expect(page.getByRole("button", { name: "Approve and create branch" })).toBeVisible();
 
   await page.getByRole("button", { name: "Ask about this PR" }).click();
   await page.getByLabel("Question", { exact: true }).fill("What changed?");

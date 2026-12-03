@@ -218,3 +218,9 @@ Update the Claude Code default in `docker-entrypoint.sh` with an exact version a
 The stateless Streamable HTTP endpoint is `POST /mcp`. It is disabled by default. Choose one dashboard project and copy its `mcp_scope` from the authenticated `GET /api/projects` response into `PRR_MCP_PROJECT_SCOPE`. Generate a random token with at least 32 bytes of entropy, set its lowercase SHA-256 digest in `PRR_MCP_TOKEN_SHA256`, and configure the client with the original token as `Authorization: Bearer <token>`. Restart after changing the settings. Use TLS for remote access.
 
 The tools list repositories, pull requests and findings in that project only. Arguments are validated, pages are bounded, and IDs outside the configured scope return no data. This endpoint implements JSON responses without SSE and exposes no write tools.
+
+### Human-approved fix proposals
+
+Set `PRR_FIX_PROPOSALS=1` to enable fix proposals for users with posting permission. In authenticated mode, approval and rollback require the user's linked GitHub token. Preview combines compatible single-line finding suggestions on the verified current commit into a multi-file diff. The app never executes the proposed code or writes to GitHub during preview.
+
+Approval creates a branch named `pr-review-desk/fix-…` on the same repository. Fork PRs, workflow files, symlinks and binary files are excluded. The source branch is not modified. Rollback adds a fast-forward revert commit on the proposal branch and refuses if that branch has moved. Review and test the proposed change before using it in an existing branch.
