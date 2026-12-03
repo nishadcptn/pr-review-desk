@@ -281,6 +281,7 @@ ADDED_COLUMNS = {
     },
     "projects": {"review_rules": "TEXT", "mcp_scope": "TEXT"},
     "repos": {
+        "provider": "TEXT NOT NULL DEFAULT 'github'",
         "review_rules": "TEXT",
         "project_id": "INTEGER REFERENCES projects(id)",
     },

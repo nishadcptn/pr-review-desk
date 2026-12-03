@@ -59,8 +59,8 @@ function ChangedFiles({ pr, findings }: { pr: PullRequest; findings: Finding[] }
               <p className="break-all text-sm text-muted">{file.status}</p>
               {file.patch ? <Patch file={file} findings={findings.filter((finding) =>
                 finding.path === file.path && finding.head_sha === data.head_sha && finding.in_diff)} /> :
-                <p className="text-sm text-muted">GitHub did not provide a text patch for this file.</p>}
-              {file.truncated && <p className="text-sm text-muted">This patch was truncated. Open the pull request on GitHub for the full diff.</p>}
+                <p className="text-sm text-muted">{pr.provider && pr.provider !== "github" ? "The source provider did not provide a text patch for this file." : "GitHub did not provide a text patch for this file."}</p>}
+              {file.truncated && <p className="text-sm text-muted">This patch was truncated. Open the pull request on its host for the full diff.</p>}
             </>
           ) : <p className="text-sm text-muted">No changed files on this page.</p>}
         {data && (page > 1 || data.has_next) && (

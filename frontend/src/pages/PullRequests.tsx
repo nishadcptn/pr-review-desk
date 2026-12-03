@@ -195,7 +195,7 @@ export default function PullRequests() {
                       <PrStateChips pr={pr} />
                     </div>
                     <div className="mt-1 flex min-w-0 items-center gap-2 text-xs text-muted">
-                      <AuthorChip login={pr.author} me={me} />
+                      {pr.provider && pr.provider !== "github" ? <span>{pr.author}</span> : <AuthorChip login={pr.author} me={me} />}
                       <span className="truncate">
                         {pr.full_name} #{pr.number} · {pr.head_ref} → {pr.base_ref} · updated {timeAgo(pr.updated_at)}
                       </span>

@@ -224,3 +224,13 @@ The tools list repositories, pull requests and findings in that project only. Ar
 Set `PRR_FIX_PROPOSALS=1` to enable fix proposals for users with posting permission. In authenticated mode, approval and rollback require the user's linked GitHub token. Preview combines compatible single-line finding suggestions on the verified current commit into a multi-file diff. The app never executes the proposed code or writes to GitHub during preview.
 
 Approval creates a branch named `pr-review-desk/fix-…` on the same repository. Fork PRs, workflow files, symlinks and binary files are excluded. The source branch is not modified. Rollback adds a fast-forward revert commit on the proposal branch and refuses if that branch has moved. Review and test the proposed change before using it in an existing branch.
+
+### GitLab and Bitbucket Cloud repositories
+
+The GitHub integration remains the default. To watch a GitLab.com or Bitbucket Cloud repository, set a service credential with read-only repository and pull/merge-request access and authorize exact repository URLs by dashboard project scope. Use `PRR_GITLAB_TOKEN` for a GitLab read API token and `PRR_BITBUCKET_TOKEN` for a Bitbucket workspace or repository access token. Set `PRR_SCM_PROJECT_MAP` to a JSON object mapping the project's immutable `mcp_scope` from `GET /api/projects` to a list of canonical HTTPS repository URLs. For example:
+
+```json
+{"0123456789abcdef0123456789abcdef":["https://gitlab.com/team/tool","https://bitbucket.org/team/tool"]}
+```
+
+Restart and add an authorized URL from **Repositories**. The adapters synchronize open requests, confirm closures, display diffs, and run diff-only AI reviews with local finding triage. GitHub-style activity, approval, comment posting, chat, and fix branch creation are unavailable for these providers. Self-hosted GitLab and Bitbucket Data Center are outside the supported scope. Provider API size limits and incomplete diffs can prevent a review. No repository code is cloned or executed for external adapters.

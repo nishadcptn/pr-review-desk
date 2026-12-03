@@ -23,7 +23,7 @@ Feature PRs target `release/roadmap-v1`; final release requires maintainer revie
 - [x] Pinned CLI versions — Merged
 - [x] Read-only MCP server — Merged
 - [x] Repository intelligence and cross-PR analysis — Merged
-- [ ] Human-approved multi-file fixes — In Progress
-- [ ] GitLab and Bitbucket adapters
+- [x] Human-approved multi-file fixes — Merged
+- [ ] GitLab and Bitbucket adapters — In Progress
 
 Unchecked items without a stated status are Pending. Confirm merged status against the integration branch's PR history.

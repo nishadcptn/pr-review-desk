@@ -71,7 +71,7 @@ def _result(name: str, arguments: dict) -> dict:
         )
     else:
         rows = db.rows(
-            "SELECT id, full_name, enabled FROM repos WHERE project_id = (SELECT id FROM projects WHERE mcp_scope = ?) AND id > ? ORDER BY id LIMIT ?",
+            "SELECT id, full_name, enabled, provider FROM repos WHERE project_id = (SELECT id FROM projects WHERE mcp_scope = ?) AND id > ? ORDER BY id LIMIT ?",
             (project, page.after_id, page.limit + 1),
         )
     items = rows[:page.limit]

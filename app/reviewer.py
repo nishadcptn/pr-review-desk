@@ -132,6 +132,12 @@ def run_review(cwd: Path, prompt: str, *, model: str = "", effort: str = "") -> 
     return _with_claude_auth(lambda key: _run_claude(cwd, prompt, model, effort, use_api_key=key))
 
 
+def run_diff_review(cwd: Path, prompt: str, model: str, effort: str) -> dict[str, Any]:
+    return _with_claude_auth(
+        lambda key: _run_claude(cwd, prompt, model, effort, use_api_key=key, tools=""),
+    )
+
+
 def run_answer(cwd: Path, prompt: str, model: str) -> str:
     _, output = _with_claude_auth(
         lambda key: _claude_response(cwd, prompt, model, "", use_api_key=key, schema=ANSWER_SCHEMA, tools=""),
@@ -159,9 +165,11 @@ ANSWER_SCHEMA = {
 }
 
 
-def _run_claude(cwd: Path, prompt: str, model: str, effort: str, *, use_api_key: bool) -> dict[str, Any]:
+def _run_claude(
+    cwd: Path, prompt: str, model: str, effort: str, *, use_api_key: bool, tools: str = "Read,Grep,Glob",
+) -> dict[str, Any]:
     data, output = _claude_response(
-        cwd, prompt, model, effort, use_api_key=use_api_key, schema=FINDINGS_SCHEMA, tools="Read,Grep,Glob",
+        cwd, prompt, model, effort, use_api_key=use_api_key, schema=FINDINGS_SCHEMA, tools=tools,
     )
     return {
         "summary": str(output.get("summary", "")).strip(),
@@ -181,7 +189,7 @@ def _claude_response(
     excluded_keys = {
         "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "PRR_ANTHROPIC_API_KEY",
         "OPENAI_API_KEY", "PRR_OPENAI_API_KEY", "GEMINI_API_KEY", "PRR_GEMINI_API_KEY",
-        "PRR_JIRA_API_TOKEN", "PRR_JIRA_EMAIL",
+        "PRR_JIRA_API_TOKEN", "PRR_JIRA_EMAIL", "PRR_GITLAB_TOKEN", "PRR_BITBUCKET_TOKEN",
     }
     env = {k: v for k, v in os.environ.items() if k not in excluded_keys}
     if use_api_key:

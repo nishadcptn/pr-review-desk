@@ -15,7 +15,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import access, ai_usage, auth, config, db, fix_proposals, github, jira, manage, pr_chat, repository_intelligence, review_mcp, review_providers
+from . import access, ai_usage, auth, config, db, fix_proposals, github, jira, manage, pr_chat, repository_intelligence, review_mcp, review_providers, source_control
 from .access import LOCAL_USER, User, audit, in_list, load_user, project_of, require, scope_ids
 from .review_rules import ReviewRules, for_api
 from .service import (
@@ -409,13 +409,20 @@ async def add_repo(request: Request, body: AddRepo):
             raise HTTPException(400, "Create a project first")
         project_id = first["id"]
     require(user, project_id, "manage")
-    name = github.normalize_repo(body.repo)
-    if not name:
-        raise HTTPException(400, "Use the form owner/repo or a github.com URL")
+    normalized = source_control.normalize_repo(body.repo)
+    if not normalized:
+        raise HTTPException(400, "Use owner/repo or a GitHub, GitLab or Bitbucket Cloud URL")
+    provider_name, name = normalized
+    if not source_control.allowed(provider_name, name, project_id):
+        raise HTTPException(403, "This repository is outside the project's configured source-control scope")
     try:
-        info = await asyncio.to_thread(github.get_repo, name)
-    except github.GitHubError as e:
-        raise HTTPException(400, f"The service's GitHub account can't access {name}: {e}")
+        info = await asyncio.to_thread(source_control.ADAPTERS[provider_name].get_repo, name)
+    except github.GitHubError as error:
+        if provider_name == "github":
+            raise HTTPException(400, f"The service's GitHub account can't access {name}: {error}") from None
+        raise HTTPException(400, "The source-control provider could not read this repository") from None
+    except (RuntimeError, ValueError, KeyError, TypeError):
+        raise HTTPException(400, "The source-control provider could not read this repository") from None
     existing = db.row(
         "SELECT j.name FROM repos r JOIN projects j ON j.id = r.project_id WHERE r.full_name = ?",
         (info["full_name"],),
@@ -424,8 +431,8 @@ async def add_repo(request: Request, body: AddRepo):
         raise HTTPException(409, f"{info['full_name']} is already in the {existing['name']} project")
     try:
         repo_id = db.execute(
-            "INSERT INTO repos (full_name, project_id, review_existing, added_at) VALUES (?, ?, ?, ?)",
-            (info["full_name"], project_id, int(body.review_existing), now()),
+            "INSERT INTO repos (full_name, project_id, review_existing, added_at, provider) VALUES (?, ?, ?, ?, ?)",
+            (info["full_name"], project_id, int(body.review_existing), now(), provider_name),
         )
     except sqlite3.IntegrityError:
         raise HTTPException(409, f"{info['full_name']} is already being watched")
@@ -443,6 +450,9 @@ async def update_repo(request: Request, repo_id: int, body: UpdateRepo):
     moving = destination != project_id
     if moving:
         require(user, destination, "manage")
+        repo = db.row("SELECT provider, full_name FROM repos WHERE id = ?", (repo_id,))
+        if not repo or not source_control.allowed(repo["provider"], repo["full_name"], destination):
+            raise HTTPException(403, "This repository is outside the destination project's source-control scope")
     edit_rules = "review_rules" in body.model_fields_set
     rules = body.review_rules.model_dump_json() if body.review_rules else None
     with db.tx() as conn:
@@ -479,7 +489,8 @@ async def delete_repo(request: Request, repo_id: int):
         raise HTTPException(409, "A review is running for this repository; try again when it finishes")
     db.execute("DELETE FROM repos WHERE id = ?", (repo_id,))
     audit(user, "repo.remove", project_id=project_id, detail={"repo": repo["full_name"]})
-    await asyncio.to_thread(shutil.rmtree, github.clone_path(repo["full_name"]), True)
+    if repo["provider"] == "github":
+        await asyncio.to_thread(shutil.rmtree, github.clone_path(repo["full_name"]), True)
 
 
 # ---------------------------------------------------------------- pull requests
@@ -549,7 +560,7 @@ async def list_prs(
     prs = db.rows(
         f"""
         WITH selected AS (
-            SELECT p.*, r.full_name, r.project_id
+            SELECT p.*, r.full_name, r.project_id, r.provider
             FROM pull_requests p JOIN repos r ON r.id = p.repo_id
             WHERE {" AND ".join(where)}
             ORDER BY {order}
@@ -579,7 +590,7 @@ async def get_pr(request: Request, pr_id: int):
     project = require(user, project_of("pr", pr_id), "view")
     viewer = _viewer(user)
     pr = db.row(
-        f"SELECT p.*, r.full_name, r.project_id, {UNSEEN_ACTIVITY} AS new_activity, {NEW_REVIEW} AS new_review, "
+        f"SELECT p.*, r.full_name, r.project_id, r.provider, {UNSEEN_ACTIVITY} AS new_activity, {NEW_REVIEW} AS new_review, "
         f"{SEEN} AS my_last_viewed_at "
         "FROM pull_requests p JOIN repos r ON r.id = p.repo_id WHERE p.id = :pr_id",
         {**viewer, "pr_id": pr_id},
@@ -626,6 +637,10 @@ async def get_pr(request: Request, pr_id: int):
         review["qa_plan"] = json.loads(review["qa_plan"]) if review["qa_plan"] else None
         review["verification"] = json.loads(review["verification"]) if review["verification"] else None
     pr["last_viewed_at"] = pr.pop("my_last_viewed_at")
+    permissions = access.permissions(user, project)
+    is_github = pr["provider"] == "github"
+    if not is_github:
+        permissions = [permission for permission in permissions if permission not in ("post", "approve")]
     return {
         "pr": _pr_out(pr),
         "findings": findings,
@@ -636,10 +651,10 @@ async def get_pr(request: Request, pr_id: int):
             "name": project["name"],
             "require_own_github": bool(project["require_own_github"]),
         },
-        "permissions": access.permissions(user, project),
-        "fix_proposals_enabled": config.FIX_PROPOSALS_ENABLED and "post" in access.permissions(user, project),
+        "permissions": permissions,
+        "fix_proposals_enabled": is_github and config.FIX_PROPOSALS_ENABLED and "post" in permissions,
         "related_pull_requests": repository_intelligence.overlaps(pr_id, project["id"]),
-        "chat_enabled": config.PR_CHAT_ENABLED and "triage" in access.permissions(user, project),
+        "chat_enabled": is_github and config.PR_CHAT_ENABLED and "triage" in permissions,
     }
 
 
@@ -652,7 +667,7 @@ def get_pr_chat(request: Request, pr_id: int):
     user = current(request)
     project_id = project_of("pr", pr_id)
     require(user, project_id, "triage")
-    if not config.PR_CHAT_ENABLED:
+    if not config.PR_CHAT_ENABLED or not _github_pr(pr_id):
         raise HTTPException(404, "PR chat is disabled")
     return pr_chat.history(pr_id, project_id, user.id)
 
@@ -662,7 +677,7 @@ def ask_pr_chat(request: Request, pr_id: int, body: AskPullRequest):
     user = current(request)
     project_id = project_of("pr", pr_id)
     require(user, project_id, "triage")
-    if not config.PR_CHAT_ENABLED:
+    if not config.PR_CHAT_ENABLED or not _github_pr(pr_id):
         raise HTTPException(404, "PR chat is disabled")
     question = body.question.strip()
     if not question:
@@ -685,10 +700,15 @@ class ConfirmFixProposal(BaseModel):
     confirmed: Literal[True]
 
 
+def _github_pr(pr_id: int) -> bool:
+    repo = db.row("SELECT r.provider FROM repos r JOIN pull_requests p ON p.repo_id = r.id WHERE p.id = ?", (pr_id,))
+    return bool(repo and repo["provider"] == "github")
+
+
 def _fix_access(request: Request, pr_id: int) -> tuple[User, dict]:
     user = current(request)
     project = require(user, project_of("pr", pr_id), "post")
-    if not config.FIX_PROPOSALS_ENABLED:
+    if not config.FIX_PROPOSALS_ENABLED or not _github_pr(pr_id):
         raise HTTPException(404, "Fix proposals are disabled")
     return user, project
 
@@ -732,9 +752,9 @@ def confirm_fix_proposal(
 
 @app.get("/api/prs/{pr_id}/files")
 def get_pr_files(request: Request, pr_id: int, page: int = Query(default=1, ge=1, le=150)):
-    require(current(request), project_of("pr", pr_id), "view")
+    project = require(current(request), project_of("pr", pr_id), "view")
     pr = db.row(
-        "SELECT p.number, p.head_sha, r.full_name FROM pull_requests p "
+        "SELECT p.number, p.head_sha, r.full_name, r.provider FROM pull_requests p "
         "JOIN repos r ON r.id = p.repo_id WHERE p.id = ?",
         (pr_id,),
     )
@@ -742,28 +762,38 @@ def get_pr_files(request: Request, pr_id: int, page: int = Query(default=1, ge=1
         raise HTTPException(404, "Pull request not found")
 
     repo, number = pr["full_name"], pr["number"]
+    provider = pr["provider"]
+    if not source_control.allowed(provider, repo, project["id"]):
+        raise HTTPException(403, "This repository is outside the project's source-control scope")
+    adapter = source_control.ADAPTERS[provider]
     try:
-        before = github.get_pr(repo, number)
+        before = adapter.get_pr(repo, number)
         if before["head"]["sha"] != pr["head_sha"]:
             raise HTTPException(409, "This pull request changed. Refresh after the next GitHub sync.")
-        files = github.gh_api(f"repos/{repo}/pulls/{number}/files?per_page=20&page={page}")
-        after = github.get_pr(repo, number)
+        if provider == "github":
+            files = github.gh_api(f"repos/{repo}/pulls/{number}/files?per_page=20&page={page}")
+        else:
+            available = adapter.files(repo, number)
+            files = available[(page - 1) * 20:page * 20]
+        after = adapter.get_pr(repo, number)
         if (before["head"]["sha"], before["base"]["sha"]) != (after["head"]["sha"], after["base"]["sha"]):
             raise HTTPException(409, "This pull request changed. Reload the diff.")
+        total = before["changed_files"] if provider == "github" else len(available)
+        has_next = page < 150 and total > page * 20
         return {
             "head_sha": pr["head_sha"],
-            "has_next": page < 150 and before["changed_files"] > page * 20,
+            "has_next": has_next,
             "files": [
                 {
                     "path": f["filename"], "status": f["status"],
                     "patch": (f.get("patch") or "")[:24000] or None,
-                    "truncated": len(f.get("patch") or "") > 24000,
+                    "truncated": bool(f.get("truncated")) or len(f.get("patch") or "") > 24000,
                 }
                 for f in files
             ],
         }
-    except (github.GitHubError, KeyError, TypeError, ValueError):
-        raise HTTPException(502, "GitHub could not load the changed files") from None
+    except (RuntimeError, KeyError, TypeError, ValueError):
+        raise HTTPException(502, "The source provider could not load the changed files") from None
 
 
 @app.post("/api/prs/{pr_id}/seen")

@@ -5,12 +5,18 @@ import hashlib
 import json
 import logging
 import re
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from time import time
 from uuid import uuid4
 
-from . import ai_usage, config, db, github, jira, qa_plan, repository_intelligence, review_impact, review_providers, review_rules, review_verification, reviewer
+from . import (
+    ai_usage, config, db, github, jira, qa_plan, repository_intelligence, review_impact, review_providers,
+    review_rules, review_verification, reviewer, source_control,
+)
 
 log = logging.getLogger("pr_reviewer")
 
@@ -142,7 +148,14 @@ class Service:
         return to_review
 
     def _poll_repo(self, repo: dict, review_drafts: bool, auto_review: bool) -> list[int]:
-        prs = github.list_open_prs(repo["full_name"])
+        provider_name = repo.get("provider", "github")
+        if not source_control.allowed(provider_name, repo["full_name"], repo["project_id"]):
+            raise github.GitHubError("Repository is outside its configured source-control scope")
+        adapter = source_control.ADAPTERS[provider_name]
+        prs = list({
+            item["number"]: item for item in adapter.list_open_prs(repo["full_name"])
+            if provider_name == "github" or item["state"] == "open"
+        }.values())
         first_scan = not repo["initial_scan_done"]
         to_review: list[int] = []
         needs_activity: list[int] = []  # PR numbers whose reviews/comments changed on GitHub
@@ -215,9 +228,24 @@ class Service:
             needs_activity += missing_numbers
             conn.execute("UPDATE repos SET initial_scan_done = 1 WHERE id = ?", (repo["id"],))
 
-        if needs_activity:
+        if needs_activity and provider_name == "github":
             self._sync_activity(repo, needs_activity)
+        elif missing_numbers:
+            self._reconcile_external(repo, adapter, missing_numbers)
         return to_review
+
+    @staticmethod
+    def _reconcile_external(repo: dict, adapter, numbers: list[int]) -> None:
+        for number in numbers[:100]:
+            try:
+                item = adapter.get_pr(repo["full_name"], number)
+            except (ValueError, KeyError, TypeError, RuntimeError):
+                continue
+            if item["state"] in ("closed", "merged"):
+                db.execute(
+                    "UPDATE pull_requests SET state = 'closed', merged = ? WHERE repo_id = ? AND number = ?",
+                    (int(item["state"] == "merged"), repo["id"], number),
+                )
 
     def _sync_activity(self, repo: dict, numbers: list[int]) -> None:
         me = (self.gh_user or "").lower()
@@ -301,7 +329,7 @@ class Service:
     def review_pr(self, pr_id: int) -> bool:
         pr = db.row(
             "SELECT p.*, r.full_name, j.model AS project_model, j.effort AS project_effort, j.id AS review_project_id, "
-            "r.review_rules AS repo_rules, j.review_rules AS project_rules "
+            "r.review_rules AS repo_rules, j.review_rules AS project_rules, r.provider "
             "FROM pull_requests p JOIN repos r ON r.id = p.repo_id JOIN projects j ON j.id = r.project_id "
             "WHERE p.id = ?",
             (pr_id,),
@@ -310,6 +338,8 @@ class Service:
             return False
 
         full_name, number = pr["full_name"], pr["number"]
+        source = pr["provider"]
+        adapter = source_control.ADAPTERS[source]
         log.info("Reviewing %s#%s", full_name, number)
         with db.tx() as conn:
             conn.execute("BEGIN IMMEDIATE")
@@ -338,8 +368,10 @@ class Service:
         effort = pr["project_effort"] if pr["project_effort"] is not None else settings["effort"]
 
         try:
-            live = github.get_pr(full_name, number)
-            if live.get("state") == "closed":
+            if not source_control.allowed(source, full_name, pr["review_project_id"]):
+                raise review_providers.ReviewProviderError("Repository is outside its configured source-control scope")
+            live = adapter.get_pr(full_name, number)
+            if live.get("state") in ("closed", "merged"):
                 with db.tx() as conn:
                     conn.execute("BEGIN IMMEDIATE")
                     if self._owns_review(conn, review_id):
@@ -352,39 +384,43 @@ class Service:
             repo_rules = review_rules.decode(pr["repo_rules"])
             head_sha = live["head"]["sha"]
             base_sha = live["base"]["sha"]
-            if not all(re.fullmatch(r"[0-9a-f]{40}", sha) for sha in (head_sha, base_sha)):
+            if not all(source_control.validate_head(source, sha) for sha in (head_sha, base_sha)):
                 raise review_providers.ReviewProviderError("GitHub returned invalid commit IDs")
             if head_sha != pr["head_sha"]:
-                return self._requeue_snapshot(pr_id, review_id, pr["head_sha"], head_sha)
+                return self._requeue_snapshot(pr_id, review_id, pr["head_sha"], head_sha, source)
 
-            with github.pr_worktree(full_name, number, live["base"]["ref"]) as (worktree, fetched_sha):
+            with self._review_snapshot(source, adapter, full_name, number, live) as (worktree, fetched_sha, external_files):
                 if fetched_sha != head_sha:
-                    latest = github.get_pr(full_name, number)
+                    latest = adapter.get_pr(full_name, number)
                     if latest.get("state") == "open":
-                        return self._requeue_snapshot(pr_id, review_id, head_sha, latest["head"]["sha"])
+                        return self._requeue_snapshot(pr_id, review_id, head_sha, latest["head"]["sha"], source)
                     raise review_providers.ReviewProviderError("The PR is no longer open")
-                diff = github.local_diff(worktree, base_sha, head_sha)
+                if external_files is None:
+                    diff = github.local_diff(worktree, base_sha, head_sha)
+                    paths = github.changed_files(worktree, base_sha, head_sha)
+                else:
+                    diff = source_control.external_diff(external_files)
+                    paths = [item["filename"] for item in external_files]
                 lines = github.commentable_lines(diff)
-                paths = github.changed_files(worktree, base_sha, head_sha)
                 impact = review_impact.analyze(paths)
                 proposed_checks = qa_plan.generate(paths, impact)
                 provider = review_providers.get_provider(config.REVIEW_PROVIDER)
                 prompt = reviewer.build_prompt(
                     full_name, live, diff, paths,
-                    reads_worktree=provider.capabilities.reads_worktree,
+                    reads_worktree=provider.capabilities.reads_worktree and source == "github",
                     preferences=(project_rules.instructions, repo_rules.instructions),
                 )
                 result = ai_usage.run(config.REVIEW_PROVIDER, "review", provider.review, review_providers.ReviewRequest(
-                    worktree, prompt, model, effort if provider.capabilities.accepts_effort else "",
+                    worktree, prompt, model, effort if provider.capabilities.accepts_effort else "", source == "github",
                 ))
             verified, verification = review_verification.check(result.findings, diff)
             jira_assessment = jira.assess(pr["review_project_id"], live, diff, provider, model)
 
-            latest = github.get_pr(full_name, number)
+            latest = adapter.get_pr(full_name, number)
             if latest.get("state") != "open":
                 raise review_providers.ReviewProviderError("GitHub no longer confirms that the PR is open")
             if (latest["head"]["sha"], latest["base"]["sha"]) != (head_sha, base_sha):
-                return self._requeue_snapshot(pr_id, review_id, head_sha, latest["head"]["sha"])
+                return self._requeue_snapshot(pr_id, review_id, head_sha, latest["head"]["sha"], source)
 
             with db.tx() as conn:
                 conn.execute("BEGIN IMMEDIATE")
@@ -428,8 +464,27 @@ class Service:
                     conn.execute("UPDATE pull_requests SET review_status = 'failed' WHERE id = ?", (pr_id,))
         return False
 
-    def _requeue_snapshot(self, pr_id: int, review_id: int, head_sha: str, latest_sha: str) -> bool:
-        if not re.fullmatch(r"[0-9a-f]{40}", latest_sha):
+    @staticmethod
+    @contextmanager
+    def _review_snapshot(source: str, adapter, name: str, number: int, live: dict):
+        if source == "github":
+            with github.pr_worktree(name, number, live["base"]["ref"]) as (worktree, head):
+                yield worktree, head, None
+            return
+        files = adapter.files(name, number)
+        if any(item.get("truncated") for item in files):
+            raise review_providers.ReviewProviderError("The source provider did not expose the complete diff")
+        checked = adapter.get_pr(name, number)
+        if checked["state"] != "open":
+            raise review_providers.ReviewProviderError("The source provider no longer reports an open pull request")
+        if checked["base"]["sha"] != live["base"]["sha"]:
+            raise review_providers.ReviewProviderError("The source provider base snapshot changed")
+        with TemporaryDirectory(prefix="prr-external-") as worktree:
+            yield Path(worktree), checked["head"]["sha"], files
+
+    def _requeue_snapshot(self, pr_id: int, review_id: int, head_sha: str, latest_sha: str,
+                          source: str = "github") -> bool:
+        if not source_control.validate_head(source, latest_sha):
             raise review_providers.ReviewProviderError("GitHub returned an invalid head commit")
         with db.tx() as conn:
             conn.execute("BEGIN IMMEDIATE")
@@ -623,7 +678,7 @@ def _review_verdicts(reviews: list[dict]) -> tuple[list[str], list[str]]:
 # ---------------------------------------------------------------- human decisions
 
 FINDING_WITH_PR = """
-    SELECT f.*, p.number, p.repo_id, p.head_sha AS current_head_sha, r.full_name, r.project_id
+    SELECT f.*, p.number, p.repo_id, p.head_sha AS current_head_sha, r.full_name, r.project_id, r.provider
     FROM findings f
     JOIN pull_requests p ON p.id = f.pr_id
     JOIN repos r ON r.id = p.repo_id
@@ -671,6 +726,8 @@ def accept_finding(
         f = conn.execute(FINDING_WITH_PR, (finding_id,)).fetchone()
         if not f or (project_id is not None and f["project_id"] != project_id):
             raise DecisionError("Finding not found in this project")
+        if f["provider"] != "github":
+            raise DecisionError("External posting is supported only for GitHub repositories")
         if f["status"] == "posted":
             return _finding(conn, finding_id), None
         if f["status"] != "pending":
@@ -766,11 +823,13 @@ def _finish_finding_post(finding_id: int, marker: str, url: str) -> tuple[dict, 
 def approve_pr(pr_id: int, body: str, poster: Poster | None = None) -> dict:
     poster = poster or Poster()
     pr = db.row(
-        "SELECT p.*, r.full_name FROM pull_requests p JOIN repos r ON r.id = p.repo_id WHERE p.id = ?",
+        "SELECT p.*, r.full_name, r.provider FROM pull_requests p JOIN repos r ON r.id = p.repo_id WHERE p.id = ?",
         (pr_id,),
     )
     if not pr:
         raise DecisionError("Pull request not found")
+    if pr["provider"] != "github":
+        raise DecisionError("External approval is supported only for GitHub repositories")
     if pr["state"] != "open":
         raise DecisionError("This pull request is closed")
     try:

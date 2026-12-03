@@ -81,6 +81,10 @@ GITHUB_POST_SCOPES = os.environ.get("PRR_GITHUB_POST_SCOPES", "read:user user:em
 
 # ---------------------------------------------------------------- Review providers
 
+GITLAB_TOKEN = os.environ.get("PRR_GITLAB_TOKEN", "")
+BITBUCKET_TOKEN = os.environ.get("PRR_BITBUCKET_TOKEN", "")
+SCM_PROJECT_MAP = os.environ.get("PRR_SCM_PROJECT_MAP", "")
+
 JIRA_SITE = os.environ.get("PRR_JIRA_SITE", "").strip().lower()
 JIRA_EMAIL = os.environ.get("PRR_JIRA_EMAIL", "")
 JIRA_API_TOKEN = os.environ.get("PRR_JIRA_API_TOKEN", "")
