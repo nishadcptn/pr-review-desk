@@ -34,6 +34,10 @@ def test_python_imports_uses_unchanged_files_from_the_reviewed_commit(tmp_path):
     (tmp_path / "shop/checkout.py").write_text("from . import orders\n")
     (tmp_path / "worker.py").write_text("import shop.orders\n")
     (tmp_path / "notes.py").write_text('"""\nimport shop.orders\n"""\n')
+    (tmp_path / "src/billing").mkdir(parents=True)
+    (tmp_path / "src/billing/invoice.py").write_text("TOTAL = 0\n")
+    (tmp_path / "src/billing/handler.py").write_text("from .invoice import TOTAL\n")
+    (tmp_path / "cli.py").write_text("from billing.invoice import TOTAL\n")
     github.git("add", ".", cwd=tmp_path)
     github.git("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-m", "snapshot", cwd=tmp_path)
     head = github.git("rev-parse", "HEAD", cwd=tmp_path).strip()
@@ -48,4 +52,11 @@ def test_python_imports_uses_unchanged_files_from_the_reviewed_commit(tmp_path):
     }
     assert review_impact.python_imports(tmp_path, head, ["nonexistent_package/module.py"]) == {
         "limited": False, "references": [],
+    }
+    assert review_impact.python_imports(tmp_path, head, ["src/billing/invoice.py"]) == {
+        "limited": False,
+        "references": [
+            {"path": "cli.py", "line": 1, "changed_path": "src/billing/invoice.py"},
+            {"path": "src/billing/handler.py", "line": 1, "changed_path": "src/billing/invoice.py"},
+        ],
     }

@@ -1,7 +1,7 @@
 """Derive review impact cues from changed paths at a fixed snapshot."""
 
-from collections import Counter
 import ast
+from collections import Counter
 from pathlib import Path, PurePosixPath
 from time import monotonic
 
@@ -64,7 +64,15 @@ def python_imports(worktree: Path, head: str, paths: list[str]) -> dict | None:
 
     limited = len(targets) > 24
     targets = dict(list(targets.items())[:24])
-    patterns = sorted({part for module in targets for part in module.split(".")})
+    # Match direct imports in conventional src layouts as well as repository-root layouts.
+    # Relative imports still resolve from the importing file's physical package path.
+    aliases = {
+        module.removeprefix("src."): path
+        for module, path in targets.items()
+        if module.startswith("src.")
+    }
+    absolute_targets = aliases | targets
+    patterns = sorted({module.rsplit(".", 1)[-1] for module in targets})
     flags = [argument for pattern in patterns for argument in ("-e", pattern)]
     references = []
     result = {"references": references, "limited": limited}
@@ -106,11 +114,12 @@ def python_imports(worktree: Path, head: str, paths: list[str]) -> dict | None:
                 modules = {prefix, *(f"{prefix}.{alias.name}" for alias in node.names)}
             else:
                 continue
-            for module in sorted(modules & targets.keys()):
+            lookup = targets if isinstance(node, ast.ImportFrom) and node.level else absolute_targets
+            for module in sorted(modules & lookup.keys()):
                 if len(references) == 12:
                     result["limited"] = True
                     return result
-                reference = {"path": path, "line": node.lineno, "changed_path": targets[module]}
+                reference = {"path": path, "line": node.lineno, "changed_path": lookup[module]}
                 if reference not in references:
                     references.append(reference)
     return result
