@@ -14,7 +14,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import access, ai_usage, auth, config, db, github, jira, manage, pr_chat, review_providers
+from . import access, ai_usage, auth, config, db, github, jira, manage, pr_chat, review_mcp, review_providers
 from .access import LOCAL_USER, User, audit, in_list, load_user, project_of, require, scope_ids
 from .review_rules import ReviewRules, for_api
 from .service import (
@@ -77,6 +77,7 @@ async def require_write_header(request: Request, call_next):
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=config.ALLOWED_HOSTS)
 app.include_router(auth.router)
 app.include_router(manage.router)
+app.include_router(review_mcp.router)
 
 
 def current(request: Request) -> User:

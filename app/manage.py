@@ -76,7 +76,8 @@ def create_project(request: Request, body: NewProject):
     require_admin(user)
     try:
         project_id = db.execute(
-            "INSERT INTO projects (name, description, created_at) VALUES (?, ?, ?)",
+            "INSERT INTO projects (name, description, created_at, mcp_scope) "
+            "VALUES (?, ?, ?, lower(hex(randomblob(16))))",
             (body.name.strip(), body.description.strip(), now()),
         )
     except sqlite3.IntegrityError:

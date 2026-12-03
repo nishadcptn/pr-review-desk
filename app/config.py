@@ -5,6 +5,7 @@ database instead; see db.get_settings().
 """
 
 import os
+import re
 import shutil
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -107,6 +108,8 @@ GH_BIN = os.environ.get("PRR_GH_BIN") or shutil.which("gh") or "gh"
 GIT_BIN = os.environ.get("PRR_GIT_BIN") or shutil.which("git") or "git"
 CLAUDE_BIN = os.environ.get("PRR_CLAUDE_BIN") or shutil.which("claude") or "claude"
 
+MCP_PROJECT_SCOPE = os.environ.get("PRR_MCP_PROJECT_SCOPE", "").strip().lower()
+MCP_TOKEN_SHA256 = os.environ.get("PRR_MCP_TOKEN_SHA256", "").strip().lower()
 AI_DAILY_CALL_LIMIT = int(os.environ.get("PRR_AI_DAILY_CALL_LIMIT", "0"))
 REVIEW_WORKERS = int(os.environ.get("PRR_REVIEW_WORKERS", "1"))
 REVIEW_TIMEOUT_SECONDS = int(os.environ.get("PRR_REVIEW_TIMEOUT", "1200"))
@@ -120,6 +123,10 @@ def problems() -> list[str]:
     from .review_providers import PROVIDERS
 
     errors = jira.configuration_problems()
+    if (MCP_PROJECT_SCOPE or MCP_TOKEN_SHA256) and not (
+        re.fullmatch(r"[a-f0-9]{32}", MCP_PROJECT_SCOPE) and re.fullmatch(r"[a-f0-9]{64}", MCP_TOKEN_SHA256)
+    ):
+        errors.append("MCP requires a valid PRR_MCP_PROJECT_SCOPE and PRR_MCP_TOKEN_SHA256")
     if AI_DAILY_CALL_LIMIT < 0:
         errors.append("PRR_AI_DAILY_CALL_LIMIT must be non-negative")
     if not 1 <= REVIEW_WORKERS <= 8:
