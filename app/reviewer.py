@@ -78,7 +78,7 @@ For each finding:
 - line: the line number in the NEW version of the file that the comment belongs on. Prefer an added or changed line from the diff.
 - title: one short sentence naming the problem.
 - body: the review comment that will be posted on GitHub, addressed to the PR author in a direct, constructive tone. Explain what goes wrong and why in 1-4 sentences of GitHub Markdown. Do not repeat the title or the severity.
-- suggestion: if the fix is a replacement for exactly that one line, the full replacement line; otherwise an empty string (describe the fix in the body instead).
+- suggestion: the complete replacement for exactly that one original line, using up to 20 lines when needed. Do not include unchanged surrounding lines. If multiple original lines must be edited, return an empty string and explain the fix in the body.
 
 Also write a 1-3 sentence summary of what the PR does and its overall risk.
 

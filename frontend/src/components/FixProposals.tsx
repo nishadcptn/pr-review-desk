@@ -31,7 +31,7 @@ function ProposalPanel({ pr, findings }: { pr: PullRequest; findings: Finding[] 
   const [busy, setBusy] = useState(false);
   const candidates = findings.filter((item) =>
     item.status === "pending" && item.head_sha === pr.head_sha && item.in_diff && item.suggestion &&
-    !/[\r\n]/.test(item.suggestion));
+    item.suggestion.length <= 4000 && item.suggestion.split("\n").length <= 20 && !/\r/.test(item.suggestion));
 
   async function submit(path: string, body: object) {
     setBusy(true);

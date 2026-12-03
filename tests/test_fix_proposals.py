@@ -1,3 +1,4 @@
+import json
 from unittest.mock import Mock
 
 from app import config, db, github
@@ -153,3 +154,11 @@ def test_braces_on_nearby_lines_do_not_count(client, monkeypatch):
     code = "if x:\n    return y\n}\n"
     response = _prepare_with_file(client, monkeypatch, code, 2, "}")
     assert response.status_code == 200, response.text
+
+
+def test_previews_a_multiline_replacement_without_changing_other_lines(client, monkeypatch):
+    response = _prepare_with_file(client, monkeypatch, "first\r\nold\r\nlast", 2, "new\nmore")
+    assert response.status_code == 200, response.text
+    assert "-old\n+new\n+more\n last" in response.json()["patch"]
+    edits = db.row("SELECT edits FROM fix_proposals WHERE id = ?", (response.json()["id"],))["edits"]
+    assert json.loads(edits)[0]["content"] == "first\r\nnew\r\nmore\r\nlast"
