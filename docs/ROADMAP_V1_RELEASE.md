@@ -1,4 +1,4 @@
-# Roadmap v1 release notes
+# PR Review Desk 0.2.0 release notes
 
 ## What changed
 
