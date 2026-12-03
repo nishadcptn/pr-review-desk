@@ -41,7 +41,7 @@ docker compose logs -f
 
 This uses the published image, `ghcr.io/nishadcptn/pr-review-desk` (for amd64 and arm64). To build it yourself from this folder, add `--build`.
 
-On first start the container installs Claude Code from npm into the data volume, which takes about a minute. Claude Code isn't open source, so it isn't included in the image. To pin a version, set `CLAUDE_CODE_VERSION` in `.env`; to use another copy, set `PRR_CLAUDE_BIN`.
+On first start the container installs Claude Code from npm into the data volume, which takes about a minute. Claude Code isn't open source, so it isn't included in the image. The Docker entrypoint pins the default Claude Code version. Set `CLAUDE_CODE_VERSION` to another exact version or use `PRR_CLAUDE_BIN` to point to an existing executable.
 
 Each published image is scanned for known vulnerabilities and signed with a build provenance attestation. To check that an image was built from this repository:
 
@@ -207,3 +207,8 @@ Set `PRR_REVIEW_VERIFY_PROVIDER` to a configured provider to add a second, tool-
 ### AI operation budgets and observability
 
 Set `PRR_AI_DAILY_CALL_LIMIT` to a deployment-wide operation limit that resets at midnight UTC. Zero leaves the budget unlimited. Review, chat, Jira assessment and verification reserve a slot before calling the provider, including failed or interrupted requests. A Claude login-to-key fallback is part of the same logical operation. Administrators can inspect current-day counts, duration and available provider-reported cost at `GET /api/ai-usage`. Cost remains unknown where the provider does not report it. Telemetry excludes prompts, code, credentials, and provider error bodies.
+
+
+### Runtime upgrades
+
+Update the Claude Code default in `docker-entrypoint.sh` with an exact version and verify its restricted review flags. Docker keeps separately versioned installations on the data volume, so switching versions does not overwrite the previous CLI. Update Docker base tags and index digests together. Advance uv in Docker and CI together, check `uv sync --frozen` and `npm ci`, and run the build, browser suite and container smoke tests.

@@ -69,7 +69,7 @@ The suite builds the dashboard, starts a local preview, and supplies determinist
 1. Keep each pull request to one change, and match the style of the surrounding code.
 2. Make sure these pass (CI runs them too):
    ```sh
-   uvx ruff check app
+   uvx ruff@0.17.6 check app
    uv run pytest
    cd frontend && npm run build
    ```

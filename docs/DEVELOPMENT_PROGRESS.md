@@ -105,3 +105,8 @@
 
 - Task 17 merged through PR #37 at a139ef741cc87f20fd9f4c52971ef5849036e9a6.
 - Task 18 adds a daily AI operation budget and redacted telemetry. 142 backend tests and Ruff passed locally.
+
+## Task 19 continuation
+
+- Task 18 merged through PR #38 at 1da1d3bbebc7095943f11b33f5175d9df71a55cd.
+- Task 19 pins Docker base manifests and npm, Claude Code, uv and Ruff. Verified registry manifests, Claude CLI restricted flags, frozen installs, 142 backend tests, lint, shell syntax and frontend build.
