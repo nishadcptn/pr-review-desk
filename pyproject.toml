@@ -19,6 +19,7 @@ classifiers = [
 dependencies = [
     "cryptography>=51.0.0",
     "fastapi>=0.165.0",
+    "pyyaml>=6.0.3,<7",
     "uvicorn>=0.55.0",
 ]
 

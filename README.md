@@ -39,6 +39,20 @@ Run it on your own machine with one command, `npx pr-review-desk`, using the `gh
 - **Light and dark.** Follows your system, or pick a theme at the top right.
 - **Low API cost.** It polls GitHub with your login and fetches activity in batches, only for PRs that changed.
 
+### Version-controlled review conventions
+
+For GitHub repositories, commit `.pr-review-desk.yml` at the repository root:
+
+```yaml
+profile: python
+minimum_severity: medium
+categories: [bug, performance]
+ignore: ["generated/*", "*.lock"]
+instructions: Check transaction boundaries when updating multiple records.
+```
+
+Profiles include `python`, `react`, `angular`, `node`, `java`, `healthcare`, and `financial`. The reviewer reads the file from the PR base commit, so changes to it take effect on later reviews after merging. Repository dashboard filters override the YAML filters. Ignore patterns match repository-relative paths and suppress non-security findings. Invalid files fall back to the dashboard and project settings.
+
 ## Ways to run it
 
 | Way to run it | Command | Keeps running | You need |

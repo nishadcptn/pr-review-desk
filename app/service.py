@@ -396,6 +396,8 @@ class Service:
                         return self._requeue_snapshot(pr_id, review_id, head_sha, latest["head"]["sha"], source)
                     raise review_providers.ReviewProviderError("The PR is no longer open")
                 if external_files is None:
+                    versioned = review_rules.read_versioned(worktree, base_sha)
+                    repo_rules = review_rules.effective_repository(repo_rules, versioned)
                     diff = github.local_diff(worktree, base_sha, head_sha)
                     paths = github.changed_files(worktree, base_sha, head_sha)
                 else:
@@ -530,7 +532,7 @@ class Service:
                         findings: list[dict], lines: dict[str, set[int]], *,
                         scopes: tuple[review_rules.ReviewRules, review_rules.ReviewRules] | None = None) -> int:
         previous = conn.execute(
-            "SELECT id, fingerprint, line, category, severity, status, "
+            "SELECT id, fingerprint, path, line, category, severity, status, "
             "EXISTS (SELECT 1 FROM finding_posts WHERE finding_id = f.id) AS posting "
             "FROM findings f WHERE pr_id = ? AND review_id = "
             "(SELECT id FROM reviews WHERE pr_id = ? AND status = 'done' AND id < ? ORDER BY id DESC LIMIT 1) "
