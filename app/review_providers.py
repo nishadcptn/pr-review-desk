@@ -21,6 +21,7 @@ class ReviewRequest:
     prompt: str
     model: str = ""
     effort: str = ""
+    allow_worktree: bool = True
 
 
 @dataclass(frozen=True)
@@ -51,7 +52,8 @@ class ClaudeProvider:
 
     def review(self, request: ReviewRequest) -> ReviewResult:
         try:
-            result = reviewer.run_review(request.worktree, request.prompt, model=request.model, effort=request.effort)
+            runner = reviewer.run_review if request.allow_worktree else reviewer.run_diff_review
+            result = runner(request.worktree, request.prompt, model=request.model, effort=request.effort)
         except reviewer.ReviewError as error:
             raise ReviewProviderError(str(error)) from error
         return ReviewResult(

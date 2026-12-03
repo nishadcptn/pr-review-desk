@@ -125,3 +125,8 @@
 
 - Task 21 merged through PR #41 at 992bf4b4800e8f33344c6fe65f1696480d2e6a88.
 - Task 22 adds opt-in previews, explicit approval, isolated fix branches and fast-forward rollback. 145 backend tests, Ruff, production build and five Chromium tests passed. GitHub writes were verified with fixtures.
+
+## Task 23 continuation
+
+- Task 22 merged through PR #42 at 47367037ec848920bd8dc0b23f36c100852f1696. Its backend, browser, package, Docker and secret checks passed in GitHub.
+- Task 23 adds scoped read-only GitLab.com and Bitbucket Cloud adapters. 148 backend tests, Ruff, production build and six Chromium tests passed. Provider requests were exercised with fixtures.

@@ -51,7 +51,7 @@ export default function Repositories() {
     <>
       <PageHeader
         title="Repositories"
-        description={`Repositories checked for new pull requests. Nothing is installed in them; access uses ${me.auth_enabled ? "the service's" : "your"} gh login.`}
+        description={`Repositories checked for new pull requests. Access uses the configured source-control credentials.`}
         actions={
           manageable.length > 0 && (
             <Button variant="primary" icon={<Plus className="size-4" />} onClick={() => setAdding(true)}>
@@ -93,7 +93,7 @@ export default function Repositories() {
                         <Link to={`/pulls?repo=${repo.id}`} className="font-medium hover:text-accent">
                           {repo.full_name}
                         </Link>
-                        <a href={`https://github.com/${repo.full_name}`} target="_blank" rel="noreferrer" className="text-muted hover:text-fg" aria-label="Open on GitHub">
+                        <a href={repo.provider && repo.provider !== "github" ? `https://${repo.full_name}` : `https://github.com/${repo.full_name}`} target="_blank" rel="noreferrer" className="text-muted hover:text-fg" aria-label="Open repository">
                           <ExternalLink className="size-3.5" />
                         </a>
                       </div>
@@ -200,7 +200,7 @@ function AddRepoModal({
     <Modal open={open} onClose={onClose} title="Add repository">
       <form onSubmit={submit} className="space-y-4">
         {error && <ErrorBanner>{error}</ErrorBanner>}
-        <Field label="Repository" hint="owner/repo or a github.com URL">
+        <Field label="Repository" hint="owner/repo or a GitHub, GitLab, or Bitbucket Cloud URL">
           <input autoFocus className={inputClass} placeholder="octocat/hello-world" value={repo} onChange={(e) => setRepo(e.target.value)} />
         </Field>
         {projects.length > 1 && (

@@ -234,3 +234,39 @@ test("paginates the pull request inbox and resets the page when filters change",
   await page.emulateMedia({ colorScheme: "dark" });
   await expect(page.getByRole("combobox", { name: "Sort pull requests" })).toBeVisible();
 });
+
+test("opens a GitLab review with local triage and no GitHub write controls", async ({ page }) => {
+  await page.route("**/api/**", async (route) => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === "/api/me") return route.fulfill({ json: {
+      auth_enabled: false, user: { id: 1, name: "Reviewer" },
+      service_github_user: "reviewer", projects: [project],
+    } });
+    if (path === "/api/status") return route.fulfill({ json: { gh_user: "reviewer", queued: 0 } });
+    if (path === "/api/prs/7/seen") return route.fulfill({ json: {} });
+    if (path === "/api/prs/7") return route.fulfill({ json: {
+      pr: {
+        id: 7, number: 3, title: "Read-only review", full_name: "gitlab.com/example/tool", provider: "gitlab",
+        state: "open", author: "contributor", url: "https://gitlab.com/example/tool/-/merge_requests/3",
+        head_ref: "fix", base_ref: "main", head_sha: sha, review_status: "done",
+        approved_by: [], changes_requested_by: [],
+      },
+      project, permissions: ["view", "triage"], reviews: [], activity: [],
+      findings: [{
+        id: 8, title: "Handle empty input", body: "Cover the empty case.", status: "pending",
+        severity: "medium", path: "parser.py", line: 2, in_diff: 1, head_sha: sha,
+      }],
+    } });
+    if (path === "/api/prs/7/files") return route.fulfill({ json: {
+      head_sha: sha, has_next: false,
+      files: [{ path: "parser.py", status: "modified", patch: "@@ -1 +1,2 @@\n pass\n+return None" }],
+    } });
+    return route.fulfill({ status: 404, json: { detail: "Unexpected test route" } });
+  });
+  await page.goto("/pulls/7");
+  await expect(page.getByRole("link", { name: "GitLab", exact: true })).toHaveAttribute("href", /gitlab.com/);
+  await expect(page.getByRole("button", { name: "Decline", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Accept & post" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Show changed files" }).click();
+  await expect(page.getByRole("region", { name: "Diff for parser.py" }).getByText("Handle empty input")).toBeVisible();
+});

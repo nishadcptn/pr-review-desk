@@ -89,7 +89,10 @@ export interface AuditEntry {
   detail: Record<string, unknown> | null;
 }
 
+export type SourceProvider = "github" | "gitlab" | "bitbucket";
+
 export interface Repo {
+  provider?: SourceProvider;
   id: number;
   project_id: number;
   project_name: string;
@@ -114,6 +117,7 @@ export interface PendingCounts {
 }
 
 export interface PullRequest extends PendingCounts {
+  provider?: SourceProvider;
   id: number;
   repo_id: number;
   project_id: number;

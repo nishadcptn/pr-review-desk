@@ -67,6 +67,7 @@ export default function PullRequestDetail() {
   if (!data) return <LoadingBlock />;
 
   const { pr, reviews } = data;
+  const hostLabel = pr.provider === "gitlab" ? "GitLab" : pr.provider === "bitbucket" ? "Bitbucket" : "GitHub";
   const can = (p: Permission) => data.permissions.includes(p);
   const latest = reviews[0];
   const shown = data.findings.filter((f) => f.status === tab && (severity === "all" || f.severity === severity));
@@ -123,7 +124,7 @@ export default function PullRequestDetail() {
             </h1>
           </div>
           <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 pl-7 text-sm text-muted">
-            <AuthorChip login={pr.author} me={me} size="md" />
+            {hostLabel === "GitHub" ? <AuthorChip login={pr.author} me={me} size="md" /> : <span>{pr.author}</span>}
             <span>{pr.full_name}</span>
             <span className="inline-flex items-center gap-1">
               <GitBranch className="size-3.5" />
@@ -136,7 +137,7 @@ export default function PullRequestDetail() {
         </div>
         <div className="flex flex-wrap gap-2">
           <a href={pr.url} target="_blank" rel="noreferrer">
-            <Button icon={<ExternalLink className="size-4" />}>GitHub</Button>
+            <Button icon={<ExternalLink className="size-4" />}>{hostLabel}</Button>
           </a>
           {pr.state === "open" && can("triage") && (
             <Button icon={<RefreshCw className="size-4" />} onClick={requestReview} loading={requesting} disabled={busy}>
@@ -486,7 +487,12 @@ function FindingCard({
   };
 
   const location = f.path ? `${f.path}${f.line ? `:${f.line}` : ""}` : null;
-  const fileUrl = f.path ? `https://github.com/${pr.full_name}/blob/${f.head_sha}/${f.path}${f.line ? `#L${f.line}` : ""}` : null;
+  const path = f.path?.split("/").map(encodeURIComponent).join("/");
+  const fileUrl = path ? (
+    pr.provider === "gitlab" ? `https://${pr.full_name}/-/blob/${f.head_sha}/${path}${f.line ? `#L${f.line}` : ""}` :
+      pr.provider === "bitbucket" ? `https://${pr.full_name}/src/${f.head_sha}/${path}${f.line ? `#lines-${f.line}` : ""}` :
+        `https://github.com/${pr.full_name}/blob/${f.head_sha}/${path}${f.line ? `#L${f.line}` : ""}`
+  ) : null;
 
   return (
     <Card className={cx("overflow-hidden", f.status === "outdated" && "opacity-70", isNew && "border-accent/50 ring-1 ring-accent/20")}>
@@ -509,7 +515,8 @@ function FindingCard({
           title={f.in_diff ? "Posted on the line in the PR's Files changed view" : "This line isn't in the diff, so it's posted as a PR comment that links to the line"}
         >
           <MessageSquare className="size-3.5" />
-          {f.in_diff ? "Inline comment" : "General PR comment"}
+          {pr.provider && pr.provider !== "github" ? (f.in_diff ? "Changed line" : "Review finding") :
+            f.in_diff ? "Inline comment" : "General PR comment"}
         </span>
       </div>
 
