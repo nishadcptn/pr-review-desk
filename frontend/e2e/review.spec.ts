@@ -266,7 +266,15 @@ test("paginates the pull request inbox and resets the page when filters change",
       service_github_user: "reviewer", projects: [project],
     } });
     if (url.pathname === "/api/status") return route.fulfill({ json: { gh_user: "reviewer", queued: 0 } });
-    if (url.pathname === "/api/repos") return route.fulfill({ json: [] });
+    if (url.pathname === "/api/repos") return route.fulfill({ json: [{ id: 3, full_name: "example/tool" }] });
+    if (url.pathname === "/api/history") return route.fulfill({ json: [] });
+    if (url.pathname === "/api/repos/3/historical-candidates") {
+      expect(url.searchParams.getAll("paths")).toEqual(["src/parser.py"]);
+      return route.fulfill({ json: [{
+        id: 34, number: 31, title: "Change parser defaults", head_sha: sha,
+        merged_at: "2026-11-30", paths: ["src/parser.py"],
+      }] });
+    }
     if (url.pathname === "/api/prs") {
       const current = Number(url.searchParams.get("page"));
       const term = url.searchParams.get("q");
@@ -304,6 +312,12 @@ test("paginates the pull request inbox and resets the page when filters change",
   await page.setViewportSize({ width: 390, height: 840 });
   await page.emulateMedia({ colorScheme: "dark" });
   await expect(page.getByRole("combobox", { name: "Sort pull requests" })).toBeVisible();
+  await page.goto("/history");
+  await page.getByText("Investigate a regression", { exact: true }).press("Enter");
+  await page.getByRole("combobox", { name: "Repository" }).selectOption("3");
+  await page.getByRole("textbox", { name: /Affected files/ }).fill("src/parser.py");
+  await page.getByRole("button", { name: "Find candidate PRs" }).click();
+  await expect(page.getByRole("link", { name: "#31 Change parser defaults" })).toHaveAttribute("href", "/pulls/34");
 });
 
 test("opens a GitLab review with local triage and no GitHub write controls", async ({ page }) => {

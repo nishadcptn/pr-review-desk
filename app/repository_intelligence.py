@@ -1,5 +1,7 @@
 """Find overlapping changed paths in current, reviewed pull request snapshots."""
 
+import json
+
 from . import db, review_impact
 
 MAX_INDEXED_PATHS = 1000
@@ -55,3 +57,24 @@ def overlaps(pr_id: int, project_id: int) -> list[dict]:
         if review_impact.is_dependency_manifest(row["path"]):
             pull["dependency_paths"].append(row["path"])
     return list(result.values())[:10]
+
+
+def historical_candidates(repo_id: int, project_id: int, paths: list[str], before: str | None) -> list[dict]:
+    """Find previously merged PRs with evidence in the recorded final head."""
+    return db.rows(
+        """
+        SELECT p.id, p.number, p.title, p.merged_at, v.head_sha,
+               json_group_array(rp.path) AS paths, COUNT(*) AS match_count
+        FROM pull_requests p JOIN repos r ON r.id = p.repo_id
+        JOIN reviews v ON v.id = (
+            SELECT id FROM reviews WHERE pr_id = p.id AND status = 'done'
+            AND head_sha = p.head_sha ORDER BY id DESC LIMIT 1
+        )
+        JOIN review_paths rp ON rp.review_id = v.id
+        WHERE p.repo_id = :repo_id AND r.project_id = :project_id AND p.merged = 1
+          AND (:before IS NULL OR substr(p.merged_at, 1, 10) <= :before)
+          AND rp.path IN (SELECT value FROM json_each(:paths))
+        GROUP BY p.id ORDER BY match_count DESC, p.merged_at DESC, p.id DESC LIMIT 30
+        """,
+        {"repo_id": repo_id, "project_id": project_id, "paths": json.dumps(paths), "before": before},
+    )
