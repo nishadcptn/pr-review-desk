@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 from time import time
 from uuid import uuid4
 
-from . import config, db, github, jira, qa_plan, review_impact, review_providers, review_rules, review_verification, reviewer
+from . import ai_usage, config, db, github, jira, qa_plan, review_impact, review_providers, review_rules, review_verification, reviewer
 
 log = logging.getLogger("pr_reviewer")
 
@@ -374,7 +374,7 @@ class Service:
                     reads_worktree=provider.capabilities.reads_worktree,
                     preferences=(project_rules.instructions, repo_rules.instructions),
                 )
-                result = provider.review(review_providers.ReviewRequest(
+                result = ai_usage.run(config.REVIEW_PROVIDER, "review", provider.review, review_providers.ReviewRequest(
                     worktree, prompt, model, effort if provider.capabilities.accepts_effort else "",
                 ))
             verified, verification = review_verification.check(result.findings, diff)

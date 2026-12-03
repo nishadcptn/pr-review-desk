@@ -18,8 +18,8 @@ Feature PRs target `release/roadmap-v1`; final release requires maintainer revie
 - [x] Risk and impact analysis — Merged
 - [x] Jira acceptance criteria — Merged
 - [x] QA test plans — Merged
-- [ ] Multi-agent verification — In Progress
-- [ ] Usage budgets and observability
+- [x] Multi-agent verification — Merged
+- [ ] Usage budgets and observability — In Progress
 - [ ] Pinned CLI versions
 - [ ] Read-only MCP server
 - [ ] Repository intelligence and cross-PR analysis

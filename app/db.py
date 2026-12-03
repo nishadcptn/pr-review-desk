@@ -53,6 +53,17 @@ CREATE TABLE IF NOT EXISTS reviews (
     finished_at     TEXT
 );
 
+CREATE TABLE IF NOT EXISTS ai_usage (
+    id           INTEGER PRIMARY KEY,
+    day          TEXT NOT NULL,
+    provider     TEXT NOT NULL,
+    operation    TEXT NOT NULL,
+    status       TEXT NOT NULL,
+    duration_ms  INTEGER,
+    cost_usd     REAL
+);
+CREATE INDEX IF NOT EXISTS idx_ai_usage_day ON ai_usage(day);
+
 CREATE TABLE IF NOT EXISTS pr_chat_turns (
     id          INTEGER PRIMARY KEY,
     pr_id       INTEGER NOT NULL REFERENCES pull_requests(id) ON DELETE CASCADE,

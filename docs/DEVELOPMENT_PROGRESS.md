@@ -100,3 +100,8 @@
 
 - Task 16 merged through PR #36 at 75819b8b8da52ba0fd8dc25862063094c7802bf9. Sixteen of 23 items merged.
 - Task 17 adds opt-in independent verification using a tool-free provider call. 140 backend tests, Ruff, shell syntax, production build and five Chromium tests passed. Hosted verification was exercised with fixtures.
+
+## Task 18 continuation
+
+- Task 17 merged through PR #37 at a139ef741cc87f20fd9f4c52971ef5849036e9a6.
+- Task 18 adds a daily AI operation budget and redacted telemetry. 142 backend tests and Ruff passed locally.
