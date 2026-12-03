@@ -14,9 +14,11 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v7
+        with:
+          version: "0.13.12"
       - run: uv sync --frozen
       - name: Lint
-        run: uvx ruff check app
+        run: uvx ruff@0.17.6 check app
       - name: Import check
         run: uv run python -c "import app.main"
       - name: Tests
