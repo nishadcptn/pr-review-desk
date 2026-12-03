@@ -418,6 +418,9 @@ class Service:
                 ))
             proposed_checks = qa_plan.validate(result.qa_plan, paths)
             verified, verification = review_verification.check(result.findings, diff)
+            risk = review_impact.assess_merge_risk(paths, impact, verified)
+            if risk is not None:
+                impact["merge_risk"] = risk
             jira_assessment = jira.assess(pr["review_project_id"], live, diff, provider, model)
 
             latest = adapter.get_pr(full_name, number)

@@ -117,6 +117,7 @@ export interface PendingCounts {
 }
 
 export interface PullRequest extends PendingCounts {
+  merge_risk?: MergeRisk | null;
   provider?: SourceProvider;
   id: number;
   repo_id: number;
@@ -194,7 +195,13 @@ export interface Finding {
   draft_comment: string | null;
 }
 
+export interface MergeRisk {
+  level: "elevated" | "standard";
+  reasons: string[];
+}
+
 export interface ReviewImpact {
+  merge_risk?: MergeRisk;
   file_count: number;
   component_count: number;
   components: { name: string; files: number }[];

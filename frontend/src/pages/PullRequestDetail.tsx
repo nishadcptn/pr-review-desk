@@ -377,6 +377,14 @@ function ImpactSummary({ impact }: { impact: ReviewImpact }) {
             ))}
           </ul>
         </div>
+        {impact.merge_risk && (
+          <div>
+            <p className="font-medium">{impact.merge_risk.level === "elevated" ? "Elevated merge risk" : "No elevated risk signals"}</p>
+            <ul className="mt-1 list-disc space-y-1 ps-5 text-muted">
+              {impact.merge_risk.reasons.map((reason) => <li key={reason}>{reason}</li>)}
+            </ul>
+          </div>
+        )}
         {impact.python_imports && (
           <div>
             <p className="font-medium">Direct Python imports in unchanged files</p>

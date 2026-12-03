@@ -566,7 +566,11 @@ async def list_prs(
             ORDER BY {order}
             LIMIT :limit OFFSET :offset
         )
-        SELECT p.*, {PENDING_COUNTS}, {UNSEEN_ACTIVITY} AS new_activity, {NEW_REVIEW} AS new_review
+        SELECT p.*, (
+            SELECT json_extract(rv.impact, '$.merge_risk') FROM reviews rv
+            WHERE rv.pr_id = p.id AND rv.head_sha = p.head_sha AND rv.status = 'done'
+            ORDER BY rv.id DESC LIMIT 1
+        ) AS merge_risk, {PENDING_COUNTS}, {UNSEEN_ACTIVITY} AS new_activity, {NEW_REVIEW} AS new_review
         FROM selected p
         LEFT JOIN findings f ON f.pr_id = p.id
         GROUP BY p.id
@@ -574,6 +578,8 @@ async def list_prs(
         """,
         params,
     )
+    for pr in prs:
+        pr["merge_risk"] = json.loads(pr["merge_risk"]) if pr["merge_risk"] else None
     if page is None:
         return [_pr_out(pr) for pr in prs]
     return {
