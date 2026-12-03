@@ -54,3 +54,19 @@ def test_inbox_only_shows_risk_for_the_current_reviewed_commit(client):
     assert client.get("/api/prs?page=1").json()["items"][0]["merge_risk"] == risk
     db.execute("UPDATE pull_requests SET head_sha = 'new' WHERE id = ?", (pr_id,))
     assert client.get("/api/prs?page=1").json()["items"][0]["merge_risk"] is None
+
+
+def test_inbox_priorities_sort_before_pagination(client):
+    project = make_project("Team")
+    first = make_pr(project, "acme/first")["pr_id"]
+    second = make_pr(project, "acme/second")["pr_id"]
+    db.execute("UPDATE pull_requests SET head_sha = 'one', review_decision = 'APPROVED' WHERE id = ?", (first,))
+    db.execute("UPDATE pull_requests SET review_decision = 'CHANGES_REQUESTED' WHERE id = ?", (second,))
+    db.execute(
+        "INSERT INTO reviews (pr_id, head_sha, status, started_at, impact) VALUES (?, 'one', 'done', '', ?)",
+        (first, json.dumps({"merge_risk": {"level": "elevated", "reasons": []}})),
+    )
+    for sorting, expected in (("risk", first), ("urgency", second)):
+        response = client.get("/api/prs", params={"page": 1, "page_size": 1, "sort": sorting})
+        assert response.status_code == 200, response.text
+        assert [pr["id"] for pr in response.json()["items"]] == [expected]

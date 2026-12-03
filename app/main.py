@@ -508,6 +508,11 @@ INBOX_SORTS = {
     "updated": "p.updated_at DESC, p.id DESC",
     "oldest": "p.updated_at ASC, p.id ASC",
     "title": "p.title COLLATE NOCASE ASC, p.id ASC",
+    "risk": "CASE json_extract(merge_risk, '$.level') WHEN 'elevated' THEN 0 WHEN 'standard' THEN 1 ELSE 2 END, "
+            "p.updated_at DESC, p.id DESC",
+    "urgency": "p.is_draft ASC, CASE p.review_decision WHEN 'CHANGES_REQUESTED' THEN 0 "
+               "WHEN 'REVIEW_REQUIRED' THEN 1 WHEN 'APPROVED' THEN 3 ELSE 2 END, "
+               "COALESCE(p.created_at, p.updated_at) ASC, p.id ASC",
 }
 
 
@@ -523,7 +528,7 @@ async def list_prs(
     author: str = Query(default="", max_length=100),
     filter: Literal["all", "pending", "review", "activity", "approved", "changes", "merged"] = "all",
     review_status: Literal["new", "queued", "reviewing", "done", "failed", "skipped"] | None = None,
-    sort: Literal["updated", "oldest", "title"] = "updated",
+    sort: Literal["updated", "oldest", "title", "risk", "urgency"] = "updated",
 ):
     user = current(request)
     where, params = [f"r.project_id IN {in_list(scope_ids(user, project_id))}"], _viewer(user)
@@ -560,17 +565,17 @@ async def list_prs(
     prs = db.rows(
         f"""
         WITH selected AS (
-            SELECT p.*, r.full_name, r.project_id, r.provider
+            SELECT p.*, r.full_name, r.project_id, r.provider, (
+                SELECT json_extract(rv.impact, '$.merge_risk') FROM reviews rv
+                WHERE rv.pr_id = p.id AND rv.head_sha = p.head_sha AND rv.status = 'done'
+                ORDER BY rv.id DESC LIMIT 1
+            ) AS merge_risk
             FROM pull_requests p JOIN repos r ON r.id = p.repo_id
             WHERE {" AND ".join(where)}
             ORDER BY {order}
             LIMIT :limit OFFSET :offset
         )
-        SELECT p.*, (
-            SELECT json_extract(rv.impact, '$.merge_risk') FROM reviews rv
-            WHERE rv.pr_id = p.id AND rv.head_sha = p.head_sha AND rv.status = 'done'
-            ORDER BY rv.id DESC LIMIT 1
-        ) AS merge_risk, {PENDING_COUNTS}, {UNSEEN_ACTIVITY} AS new_activity, {NEW_REVIEW} AS new_review
+        SELECT p.*, {PENDING_COUNTS}, {UNSEEN_ACTIVITY} AS new_activity, {NEW_REVIEW} AS new_review
         FROM selected p
         LEFT JOIN findings f ON f.pr_id = p.id
         GROUP BY p.id

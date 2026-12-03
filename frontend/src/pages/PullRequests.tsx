@@ -28,6 +28,77 @@ interface InboxPage {
 // page (to open a PR, or via the sidebar) and coming back restores them.
 const SAVED_KEY = "prr.pulls.search";
 
+function readViews(key: string): { name: string; query: string }[] {
+  try {
+    const views: unknown = JSON.parse(localStorage.getItem(key) ?? "[]");
+    return Array.isArray(views) ? views.filter((view) =>
+      view && typeof view.name === "string" && typeof view.query === "string").slice(0, 20) : [];
+  } catch {
+    return [];
+  }
+}
+
+function SavedInboxViews({ storageKey, params, apply }: {
+  storageKey: string;
+  params: URLSearchParams;
+  apply: (params: URLSearchParams) => void;
+}) {
+  const [views, setViews] = useState(() => readViews(storageKey));
+  const [name, setName] = useState("");
+  const [selected, setSelected] = useState("");
+  const [error, setError] = useState("");
+  const label = name.trim();
+
+  function save(next: typeof views) {
+    try {
+      localStorage.setItem(storageKey, JSON.stringify(next));
+      setViews(next);
+      setError("");
+      return true;
+    } catch {
+      setError("Saved views could not be stored in this browser.");
+      return false;
+    }
+  }
+
+  return (
+    <div className="mb-4 flex flex-wrap items-center gap-2">
+      <select className={cx(inputClass, "!w-auto max-w-full")} aria-label="Saved inbox view" value={selected}
+        onChange={(event) => setSelected(event.target.value)}>
+        <option value="">Saved views</option>
+        {views.map((view) => <option key={view.name}>{view.name}</option>)}
+      </select>
+      {selected && <Button size="sm" onClick={() => {
+        const view = views.find((item) => item.name === selected);
+        if (view) apply(new URLSearchParams(view.query));
+      }}>Apply view</Button>}
+      <form className="flex flex-wrap items-center gap-2" onSubmit={(event) => {
+        event.preventDefault();
+        if (!label) return;
+        const query = new URLSearchParams(params);
+        query.delete("page");
+        const remaining = views.filter((view) => view.name !== label);
+        if (remaining.length >= 20) {
+          setError("Remove a saved view before adding another.");
+          return;
+        }
+        if (save([...remaining, { name: label, query: query.toString() }])) {
+          setSelected(label);
+          setName("");
+        }
+      }}>
+        <input className={cx(inputClass, "!w-auto max-w-full")} aria-label="Inbox view name" placeholder="Name this view"
+          maxLength={60} value={name} onChange={(event) => setName(event.target.value)} />
+        <Button type="submit" size="sm" disabled={!label}>Save view</Button>
+      </form>
+      {selected && <Button size="sm" onClick={() => {
+        if (save(views.filter((view) => view.name !== selected))) setSelected("");
+      }}>Remove view</Button>}
+      {error && <p role="alert" className="text-sm text-muted">{error}</p>}
+    </div>
+  );
+}
+
 /** Link back to the pull request list with the filters it was last left with. */
 export function pullsLink(): string {
   try {
@@ -102,6 +173,7 @@ export default function PullRequests() {
     }
   }, [session.projectId, params, setParams]);
 
+  const viewsKey = `prr.pulls.views.${session.me.user.id}.${session.projectId ?? "all"}`;
   const authors = result?.authors ?? [];
   const filtered = params.toString() !== "";
 
@@ -163,6 +235,8 @@ export default function PullRequests() {
           <option value="updated">Recently updated</option>
           <option value="oldest">Oldest update</option>
           <option value="title">Title</option>
+          <option value="risk">Elevated risk first</option>
+          <option value="urgency">Review urgency</option>
         </select>
         {filtered && (
           <button onClick={() => setParams(new URLSearchParams(), { replace: true })} className="inline-flex h-9 items-center gap-1 rounded-lg px-2.5 text-sm text-muted hover:bg-subtle hover:text-fg">
@@ -170,6 +244,9 @@ export default function PullRequests() {
           </button>
         )}
       </div>
+
+      <SavedInboxViews key={viewsKey} storageKey={viewsKey} params={params}
+        apply={(view) => setParams(view, { replace: true })} />
 
       <Card>
         {!result ? (
