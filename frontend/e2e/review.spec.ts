@@ -21,7 +21,7 @@ test("requests a review and submits an explicit finding decision", async ({ page
   let status = "pending";
   let review = "done";
   let turns: object[] = [];
-  let proposals: object[] = [];
+  let proposals: { applied_sha: string | null; follow_up_number: number | null }[] = [];
   await page.route("**/api/**", async (route) => {
     const request = route.request();
     const path = new URL(request.url()).pathname;
@@ -36,10 +36,20 @@ test("requests a review and submits an explicit finding decision", async ({ page
       expect(request.postDataJSON()).toEqual({ finding_ids: [8] });
       const proposal = {
         id: "proposal", head_sha: sha, patch: "-old\n+new", branch: "pr-review-desk/fix-example",
-        applied_sha: null, rolled_back: 0,
+        applied_sha: null, rolled_back: 0, follow_up_number: null,
       };
       proposals = [proposal];
       return route.fulfill({ json: proposal });
+    }
+    if (path === "/api/prs/7/fix-proposals/proposal/apply") {
+      expect(request.postDataJSON()).toEqual({ confirmed: true });
+      proposals[0].applied_sha = sha;
+      return route.fulfill({ json: proposals[0] });
+    }
+    if (path === "/api/prs/7/fix-proposals/proposal/follow-up") {
+      expect(request.postDataJSON()).toEqual({ confirmed: true });
+      proposals[0].follow_up_number = 99;
+      return route.fulfill({ json: proposals[0] });
     }
     if (path === "/api/prs/7/chat") {
       if (request.method() === "GET") return route.fulfill({ json: turns });
@@ -157,7 +167,12 @@ test("requests a review and submits an explicit finding decision", async ({ page
   await page.getByRole("button", { name: "Preview selected fixes" }).click();
   await page.getByText("pr-review-desk/fix-example · Preview").click();
   await expect(page.getByLabel("Proposed diff")).toContainText("+new");
-  await expect(page.getByRole("button", { name: "Approve and create branch" })).toBeVisible();
+  page.once("dialog", (dialog) => dialog.accept());
+  await page.getByRole("button", { name: "Approve and create branch" }).click();
+  page.once("dialog", (dialog) => dialog.accept());
+  await page.getByRole("button", { name: "Approve and open follow-up PR" }).click();
+  await expect(page.getByRole("link", { name: "Open follow-up PR" }))
+    .toHaveAttribute("href", "https://github.com/example/tool/pull/99");
 
   await page.getByRole("button", { name: "Ask about this PR" }).click();
   await page.getByLabel("Question", { exact: true }).fill("What changed?");

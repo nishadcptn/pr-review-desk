@@ -744,13 +744,14 @@ def prepare_fix_proposal(request: Request, pr_id: int, body: PrepareFixProposal)
 
 @app.post("/api/prs/{pr_id}/fix-proposals/{proposal_id}/{action}")
 def confirm_fix_proposal(
-    request: Request, pr_id: int, proposal_id: UUID, action: Literal["apply", "rollback"], body: ConfirmFixProposal,
+    request: Request, pr_id: int, proposal_id: UUID, action: Literal["apply", "rollback", "follow-up"], body: ConfirmFixProposal,
 ):
     user, project = _fix_access(request, pr_id)
     poster = _poster(user, project)
     if config.AUTH_ENABLED and not poster.token:
         raise HTTPException(403, "Connect your own GitHub account before approving a fix")
-    operation = fix_proposals.apply if action == "apply" else fix_proposals.rollback
+    operation = {"apply": fix_proposals.apply, "rollback": fix_proposals.rollback,
+                 "follow-up": fix_proposals.open_follow_up}[action]
     result = _fix_operation(operation, pr_id, project["id"], proposal_id.hex, poster.token)
     audit(user, f"fix.{action}", project_id=project["id"], pr_id=pr_id, detail={"proposal_id": proposal_id.hex})
     return result

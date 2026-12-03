@@ -285,6 +285,7 @@ ADDED_COLUMNS = {
         "review_rules": "TEXT",
         "project_id": "INTEGER REFERENCES projects(id)",
     },
+    "fix_proposals": {"follow_up_number": "INTEGER"},
     "finding_posts": {"project_id": "INTEGER REFERENCES projects(id) ON DELETE SET NULL"},
     "findings": {
         "lifecycle": "TEXT",

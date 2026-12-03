@@ -7,7 +7,7 @@ import json
 import re
 from collections import defaultdict
 from pathlib import PurePosixPath
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 from uuid import uuid4
 
 from . import db, github
@@ -28,7 +28,7 @@ def _sha(value: str) -> str:
 
 def list_proposals(pr_id: int, project_id: int) -> list[dict]:
     return db.rows(
-        "SELECT id, head_sha, patch, branch, applied_sha, rolled_back, created_at "
+        "SELECT id, head_sha, patch, branch, applied_sha, rolled_back, created_at, follow_up_number "
         "FROM fix_proposals WHERE pr_id = ? AND project_id = ? ORDER BY created_at DESC, id LIMIT 20",
         (pr_id, project_id),
     )
@@ -47,7 +47,7 @@ def _snapshot(pr_id: int, project_id: int) -> dict:
         raise ProposalError("The pull request changed. Refresh before preparing fixes")
     if (live["head"].get("repo") or {}).get("full_name", "").lower() != pr["full_name"].lower():
         raise ProposalError("Fix branches are supported for same-repository pull requests")
-    return pr
+    return {**pr, "head_ref": live["head"].get("ref")}
 
 
 def _git_object(repo: str, kind: str, sha: str) -> dict:
@@ -210,6 +210,45 @@ def apply(pr_id: int, project_id: int, proposal_id: str, token: str | None) -> d
     return _public(_load(pr_id, project_id, proposal_id))
 
 
+def open_follow_up(pr_id: int, project_id: int, proposal_id: str, token: str | None) -> dict:
+    proposal = _load(pr_id, project_id, proposal_id)
+    if proposal["follow_up_number"]:
+        return _public(proposal)
+    if not proposal["applied_sha"] or proposal["rolled_back"]:
+        raise ProposalError("Apply the fix proposal before opening a follow-up pull request")
+    pr = _snapshot(pr_id, project_id)
+    repo, base = pr["full_name"], pr["head_ref"]
+    branch = proposal["branch"]
+    if not base or base == branch or pr["head_sha"] != proposal["head_sha"]:
+        raise ProposalError("The original pull request has changed")
+    if _branch_head(repo, branch, token) != proposal["applied_sha"]:
+        raise ProposalError("The approved fix branch has changed")
+    if _branch_head(repo, base, token) != proposal["head_sha"]:
+        raise ProposalError("The original pull request branch has changed")
+
+    endpoint = f"repos/{repo}/pulls"
+    try:
+        created = github.gh_api(endpoint, method="POST", token=token, payload={
+            "title": f"Apply approved fixes for #{pr['number']}",
+            "body": f"Applies the approved PR Review Desk fixes to #{pr['number']}.",
+            "head": branch, "base": base, "draft": True,
+        })
+        number = created["number"]
+    except github.GitHubError:
+        query = urlencode({"head": f"{repo.split('/')[0]}:{branch}", "base": base, "state": "all"})
+        candidates = github.gh_api(f"{endpoint}?{query}", token=token)
+        existing = next((item for item in candidates
+                         if item["head"]["sha"] == proposal["applied_sha"]
+                         and item["head"]["ref"] == branch and item["base"]["ref"] == base), None)
+        if existing is None:
+            raise
+        number = existing["number"]
+    if type(number) is not int or number < 1:
+        raise ProposalError("GitHub did not provide a valid follow-up pull request number")
+    db.execute("UPDATE fix_proposals SET follow_up_number = ? WHERE id = ?", (number, proposal_id))
+    return _public(_load(pr_id, project_id, proposal_id))
+
+
 def rollback(pr_id: int, project_id: int, proposal_id: str, token: str | None) -> dict:
     proposal = _load(pr_id, project_id, proposal_id)
     if proposal["rolled_back"]:
@@ -252,7 +291,7 @@ def _load(pr_id: int, project_id: int, proposal_id: str) -> dict:
 
 
 def _public(proposal: dict) -> dict:
-    return {key: proposal[key] for key in ("id", "head_sha", "patch", "branch", "applied_sha", "rolled_back", "created_at")}
+    return {key: proposal[key] for key in ("id", "head_sha", "patch", "branch", "applied_sha", "rolled_back", "created_at", "follow_up_number")}
 
 
 def _write(repo: str, kind: str, payload: dict, token: str | None) -> dict:

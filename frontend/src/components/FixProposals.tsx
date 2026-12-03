@@ -10,6 +10,7 @@ interface Proposal {
   branch: string;
   applied_sha: string | null;
   rolled_back: number;
+  follow_up_number?: number | null;
 }
 
 export function FixProposals({ pr, findings }: { pr: PullRequest; findings: Finding[] }) {
@@ -79,6 +80,16 @@ function ProposalPanel({ pr, findings }: { pr: PullRequest; findings: Finding[] 
                 <>
                   <a className="text-sm text-accent hover:underline" href={`https://github.com/${pr.full_name}/tree/${proposal.branch}`}
                     target="_blank" rel="noreferrer">Open branch on GitHub</a>
+                  {proposal.follow_up_number ? (
+                    <a className="text-sm text-accent hover:underline"
+                      href={`https://github.com/${pr.full_name}/pull/${proposal.follow_up_number}`}
+                      target="_blank" rel="noreferrer">Open follow-up PR</a>
+                  ) : !proposal.rolled_back && pr.state === "open" && proposal.head_sha === pr.head_sha && (
+                    <Button size="sm" disabled={busy} onClick={() => {
+                      if (window.confirm(`Open a draft follow-up PR targeting ${pr.head_ref}?`))
+                        void submit(`${endpoint}/${proposal.id}/follow-up`, { confirmed: true });
+                    }}>Approve and open follow-up PR</Button>
+                  )}
                   {!proposal.rolled_back && <Button size="sm" disabled={busy} onClick={() => {
                     if (window.confirm("Revert this proposal on its separate GitHub branch?"))
                       void submit(`${endpoint}/${proposal.id}/rollback`, { confirmed: true });
