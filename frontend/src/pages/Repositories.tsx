@@ -1,3 +1,4 @@
+import { ReviewDraft } from "../components/ReviewDraft";
 import { ReviewRulesEditor } from "../components/ReviewRulesEditor";
 import { useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
@@ -97,6 +98,7 @@ export default function Repositories() {
                           <ExternalLink className="size-3.5" />
                         </a>
                       </div>
+                      <ReviewDraft release endpoint={`/repos/${repo.id}/release-notes`} />
                       {repo.last_error && (
                         <div className="mt-1 flex items-start gap-1 text-xs text-high">
                           <CircleAlert className="mt-px size-3.5 shrink-0" />
