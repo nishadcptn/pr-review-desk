@@ -32,6 +32,9 @@ test("requests a review and submits an explicit finding decision", async ({ page
       service_github_user: "reviewer", projects: [project],
     } });
     if (path === "/api/status") return route.fulfill({ json: { gh_user: "reviewer", queued: 0 } });
+    if (path === "/api/prs/7/description-draft") {
+      return route.fulfill({ json: { markdown: "## Scope\n\nAccept empty input" } });
+    }
     if (path === "/api/prs/7/private-note") {
       if (request.method() === "PUT") note = request.postDataJSON().body;
       return route.fulfill({ json: { body: note } });
@@ -168,6 +171,13 @@ test("requests a review and submits an explicit finding decision", async ({ page
   await expect(page.getByRole("main")).toBeVisible();
   const result = await new AxeBuilder({ page }).include("main").withTags(["wcag2a"]).analyze();
   expect(result.violations.map(({ id }) => id)).toEqual([]);
+
+  const draftToggle = page.getByText("PR description draft", { exact: true });
+  await draftToggle.click();
+  const draft = page.getByRole("textbox", { name: "Markdown draft" });
+  await expect(draft).toHaveValue(/Accept empty input/);
+  await draftToggle.click();
+  await expect(draft).toBeHidden();
 
   await page.getByText("Private review note", { exact: true }).click();
   const noteField = page.getByRole("textbox", { name: "Private review note text" });

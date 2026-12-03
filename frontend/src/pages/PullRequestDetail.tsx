@@ -11,6 +11,7 @@ import { ActivityItem, PrStateChips } from "../components/activity";
 import { useSession } from "../session";
 import { FixProposals } from "../components/FixProposals";
 import { PullRequestChat } from "../components/PullRequestChat";
+import { ReviewDraft } from "../components/ReviewDraft";
 import { PullRequestDiff } from "../components/PullRequestDiff";
 
 interface Detail {
@@ -159,6 +160,7 @@ export default function PullRequestDetail() {
       </div>
 
       <ApproveDialog key={`${session.me.user.id}-${data.project.id}-${pr.id}`} open={approving} onClose={() => setApproving(false)} pr={pr} project={data.project} pending={counts.pending} onDone={reload} />
+      <ReviewDraft key={`draft-${pr.id}`} endpoint={`/prs/${pr.id}/description-draft`} />
       <GitHubStatus pr={pr} pending={counts.pending} />
       <ReviewSummary pr={pr} latest={latest} />
       {!!data.related_pull_requests?.length && (

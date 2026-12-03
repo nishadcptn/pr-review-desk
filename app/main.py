@@ -6,6 +6,7 @@ import logging
 import shutil
 import sqlite3
 from contextlib import asynccontextmanager
+from datetime import date
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -15,7 +16,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import access, ai_usage, auth, config, db, fix_proposals, github, jira, manage, pr_chat, repository_intelligence, review_mcp, review_providers, source_control
+from . import access, ai_usage, auth, config, db, fix_proposals, github, jira, manage, pr_chat, repository_intelligence, review_drafts, review_mcp, review_providers, source_control
 from .access import LOCAL_USER, User, audit, in_list, load_user, project_of, require, scope_ids
 from .review_rules import ReviewRules, for_api
 from .service import (
@@ -667,6 +668,24 @@ async def get_pr(request: Request, pr_id: int):
         "related_pull_requests": repository_intelligence.overlaps(pr_id, project["id"]),
         "chat_enabled": is_github and config.PR_CHAT_ENABLED and "triage" in permissions,
     }
+
+
+@app.get("/api/prs/{pr_id}/description-draft")
+def get_pr_description_draft(request: Request, pr_id: int):
+    project_id = project_of("pr", pr_id)
+    require(current(request), project_id, "view")
+    draft = review_drafts.pull_description(pr_id, project_id)
+    return {"markdown": draft}
+
+
+@app.get("/api/repos/{repo_id}/release-notes")
+def get_release_notes(request: Request, repo_id: int, since: date, through: date | None = None):
+    project_id = project_of("repo", repo_id)
+    require(current(request), project_id, "view")
+    if through and through < since:
+        raise HTTPException(422, "The end date must follow the start date")
+    draft, limited = review_drafts.release_notes(repo_id, project_id, since, through)
+    return {"markdown": draft, "limited": limited}
 
 
 class PrivateReviewNote(BaseModel):
