@@ -33,6 +33,7 @@ def test_python_imports_uses_unchanged_files_from_the_reviewed_commit(tmp_path):
     (tmp_path / "shop/orders.py").write_text("PASS = True\n")
     (tmp_path / "shop/checkout.py").write_text("from . import orders\n")
     (tmp_path / "worker.py").write_text("import shop.orders\n")
+    (tmp_path / "test_checkout.py").write_text("import shop.orders\n")
     (tmp_path / "notes.py").write_text('"""\nimport shop.orders\n"""\n')
     (tmp_path / "src/billing").mkdir(parents=True)
     (tmp_path / "src/billing/invoice.py").write_text("TOTAL = 0\n")
@@ -47,8 +48,14 @@ def test_python_imports_uses_unchanged_files_from_the_reviewed_commit(tmp_path):
         "limited": False,
         "references": [
             {"path": "shop/checkout.py", "line": 1, "changed_path": "shop/orders.py"},
+            {"path": "test_checkout.py", "line": 1, "changed_path": "shop/orders.py"},
             {"path": "worker.py", "line": 1, "changed_path": "shop/orders.py"},
         ],
+    }
+    assert review_impact.python_imports(tmp_path, head, ["shop/orders.py", "test_checkout.py"], tests=True) == {
+        "limited": False,
+        "modules": ["shop/orders.py"],
+        "references": [{"path": "test_checkout.py", "line": 1, "changed_path": "shop/orders.py"}],
     }
     assert review_impact.python_imports(tmp_path, head, ["nonexistent_package/module.py"]) == {
         "limited": False, "references": [],

@@ -409,6 +409,9 @@ class Service:
                     imports = review_impact.python_imports(worktree, head_sha, paths)
                     if imports is not None:
                         impact["python_imports"] = imports
+                    test_imports = review_impact.python_imports(worktree, head_sha, paths, tests=True)
+                    if test_imports is not None:
+                        impact["python_test_imports"] = test_imports
                     documentation = review_impact.documentation_drift(worktree, head_sha, paths, diff)
                     if documentation:
                         impact["documentation_drift"] = documentation

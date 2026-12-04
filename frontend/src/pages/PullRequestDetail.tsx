@@ -367,6 +367,7 @@ function JiraCriteria({ data }: { data: JiraAssessment }) {
 
 function ImpactSummary({ impact }: { impact: ReviewImpact }) {
   if (!impact.file_count) return null;
+  const testImports = impact.python_test_imports;
   return (
     <details className="mt-3 rounded-lg border border-border bg-subtle p-3 text-sm">
       <summary className="cursor-pointer font-medium">Change impact</summary>
@@ -399,6 +400,28 @@ function ImpactSummary({ impact }: { impact: ReviewImpact }) {
                   {reference !== changed_path && <> from <code>{changed_path}</code></>}
                 </li>
               ))}
+            </ul>
+          </div>
+        )}
+        {testImports && (
+          <div>
+            <p className="font-medium">Python test evidence</p>
+            <p className="text-muted">
+              Direct imports connect test files to changed modules. Test execution and line coverage are unknown.
+              {testImports.limited && " The bounded scan may have missed references."}
+            </p>
+            <ul className="mt-1 space-y-2">
+              {testImports.modules.map((module) => {
+                const matches = testImports.references.filter((reference) => reference.changed_path === module);
+                return <li key={module} className="break-words">
+                  <code>{module}</code>
+                  {matches.length ? (
+                    <ul className="list-disc ps-5 text-muted">
+                      {matches.map(({ path, line }) => <li key={JSON.stringify([path, line])}><code>{path}:{line}</code></li>)}
+                    </ul>
+                  ) : <p className="text-muted">No direct test imports found in the scanned files.</p>}
+                </li>;
+              })}
             </ul>
           </div>
         )}
