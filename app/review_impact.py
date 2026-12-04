@@ -48,12 +48,21 @@ def analyze(paths: list[str]) -> dict:
     }
 
 
-def python_imports(worktree: Path, head: str, paths: list[str]) -> dict | None:
+def is_test_file(path: str) -> bool:
+    file = PurePosixPath(path.lower())
+    return (
+        any(part in {"test", "tests", "__tests__"} for part in file.parts[:-1])
+        or file.name.startswith("test_")
+        or any(marker in file.name for marker in ("_test.", ".test.", ".spec."))
+    )
+
+
+def python_imports(worktree: Path, head: str, paths: list[str], *, tests: bool = False) -> dict | None:
     """Find direct imports of changed Python modules in unchanged snapshot files."""
     targets = {}
     for path in sorted(set(paths)):
         file = PurePosixPath(path)
-        if file.suffix != ".py":
+        if file.suffix != ".py" or (tests and is_test_file(path)):
             continue
         parts = file.with_suffix("").parts
         if parts[-1] == "__init__":
@@ -77,6 +86,8 @@ def python_imports(worktree: Path, head: str, paths: list[str]) -> dict | None:
     flags = [argument for pattern in patterns for argument in ("-e", pattern)]
     references = []
     result = {"references": references, "limited": limited}
+    if tests:
+        result["modules"] = sorted(set(targets.values()))
     try:
         listing = github.git("grep", "-l", "-z", "-I", "-F", *flags, head, "--", "*.py", cwd=worktree, timeout=3)
     except (github.GitHubError, UnicodeError) as error:
@@ -86,7 +97,9 @@ def python_imports(worktree: Path, head: str, paths: list[str]) -> dict | None:
 
     changed = set(paths)
     candidates = [entry.partition(":")[2] for entry in listing.split("\0") if entry]
-    candidates = [path for path in candidates if path not in changed]
+    candidates = [path for path in candidates if is_test_file(path)] if tests else [
+        path for path in candidates if path not in changed
+    ]
     result["limited"] |= len(candidates) > 32
     deadline = monotonic() + 3
     for path in candidates[:32]:
@@ -141,13 +154,12 @@ def assess_merge_risk(paths: list[str], impact: dict, findings: list[dict]) -> d
     labels = {signal["label"] for signal in impact["signals"]}
     for label in sorted(labels):
         reasons.append(f"Changed paths indicate {label.lower()}.")
-    tests_changed = any(
-        any(part in {"test", "tests", "__tests__"} for part in PurePosixPath(path.lower()).parts[:-1])
-        or PurePosixPath(path.lower()).name.startswith("test_")
-        or any(marker in PurePosixPath(path.lower()).name for marker in ("_test.", ".test.", ".spec."))
-        for path in paths
-    )
+    tests_changed = any(map(is_test_file, paths))
     reasons.append("Test files changed." if tests_changed else "No test files identified in the diff.")
+    test_imports = impact.get("python_test_imports")
+    if test_imports:
+        linked_modules = {reference["changed_path"] for reference in test_imports["references"]}
+        reasons.append(f"Direct test imports found for {len(linked_modules)} of {len(test_imports['modules'])} checked Python modules.")
     reasons.append("Test execution and coverage are unknown.")
     level = "elevated" if high or security or labels & elevated_signals else "standard"
     return {"level": level, "reasons": reasons}

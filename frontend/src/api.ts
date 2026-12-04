@@ -207,6 +207,7 @@ export interface ReviewImpact {
   components: { name: string; files: number }[];
   signals: { label: string; paths: string[] }[];
   documentation_drift?: { path: string; line: number; changed_path: string; reference: string }[];
+  python_test_imports?: { limited: boolean; modules: string[]; references: { path: string; line: number; changed_path: string }[] };
   python_imports?: { limited: boolean; references: { path: string; line: number; changed_path: string }[] };
 }
 
