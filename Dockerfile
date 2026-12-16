@@ -6,8 +6,8 @@
 
 # Base images: Node.js LTS and the Python version the app is tested with. Dependabot proposes
 # patch updates; moving to a new Node.js LTS or Python version is done by hand.
-FROM node:26-bookworm-slim@sha256:c54438ba7af5c051f986abcbd084d07111a0c442343f3c27941806a4dddcb57c AS node-base
-FROM ghcr.io/astral-sh/uv:0.13.12@sha256:9a080616fc96583cc7014041433121eec66b0e00d255a25b4d9ba81397716fbb AS uv
+FROM node:26-bookworm-slim@sha256:4a5807762790d6e489c993634938788d597859e636be4c5219f4f3690119ba2f AS node-base
+FROM ghcr.io/astral-sh/uv:0.13.16@sha256:492bbd8e3e2c99944a4c1d7b27710e89394d969552b744997797029223094c09 AS uv
 
 # Node.js with a current npm: the npm bundled with Node 22 carries packages with known vulnerabilities.
 FROM node-base AS node
