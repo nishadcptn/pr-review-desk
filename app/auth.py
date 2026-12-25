@@ -11,6 +11,7 @@ comments and approvals can be posted as them.
 
 import base64
 import hashlib
+import hmac
 import json
 import logging
 import secrets
@@ -32,6 +33,7 @@ log = logging.getLogger("pr_reviewer.auth")
 
 SESSION_COOKIE = "prr_session"
 LOGIN_STATE_MINUTES = 10
+OAUTH_COOKIE = "prr_oauth"
 
 
 class AuthError(Exception):
@@ -118,8 +120,8 @@ def _claims(id_token: str) -> dict:
 
 # ---------------------------------------------------------------- the flow
 
-def start(provider_id: str, purpose: str, next_path: str, user_id: int | None = None) -> str:
-    """Remember a sign-in in progress and return the provider URL to send the browser to."""
+def start(provider_id: str, purpose: str, next_path: str, user_id: int | None = None) -> tuple[str, str]:
+    """Remember a sign-in in progress and return its provider URL and state."""
     p = _provider(provider_id)
     state, nonce, verifier = secrets.token_urlsafe(24), secrets.token_urlsafe(24), secrets.token_urlsafe(48)
     db.execute(
@@ -136,14 +138,14 @@ def start(provider_id: str, purpose: str, next_path: str, user_id: int | None = 
     }
     if p.kind == "github":
         params["scope"] = config.GITHUB_POST_SCOPES if purpose == "connect" else config.GITHUB_LOGIN_SCOPES
-        return f"https://github.com/login/oauth/authorize?{urlencode(params)}"
+        return f"https://github.com/login/oauth/authorize?{urlencode(params)}", state
     params |= {"response_type": "code", "scope": "openid email profile", "nonce": nonce}
-    return f"{_discover(p.issuer)['authorization_endpoint']}?{urlencode(params)}"
+    return f"{_discover(p.issuer)['authorization_endpoint']}?{urlencode(params)}", state
 
 
 def _take_state(state: str, provider_id: str) -> dict:
-    row = db.row("SELECT * FROM login_states WHERE state = ? AND provider = ?", (state, provider_id))
-    db.execute("DELETE FROM login_states WHERE state = ?", (state,))
+    # Consume atomically so concurrent callbacks cannot both use the same state.
+    row = db.row("DELETE FROM login_states WHERE state = ? AND provider = ? RETURNING *", (state, provider_id))
     oldest = (datetime.now(timezone.utc) - timedelta(minutes=LOGIN_STATE_MINUTES)).strftime("%Y-%m-%dT%H:%M:%SZ")
     if not row or row["created_at"] < oldest:
         raise AuthError("This sign-in link has expired. Please try again.")
@@ -216,9 +218,50 @@ def _github_identity(p: Provider, code: str, st: dict) -> dict:
     }
 
 
-def finish(provider_id: str, code: str, state: str) -> tuple[dict, int]:
-    """Complete a sign-in. Returns the login state and the signed-in user's id."""
+def _oauth_cookie_name() -> str:
+    # __Host- prevents sibling subdomains from setting this cookie on HTTPS deployments.
+    return f"__Host-{OAUTH_COOKIE}" if config.PUBLIC_URL.startswith("https://") else OAUTH_COOKIE
+
+
+def _oauth_binding(state: str) -> str:
+    # The state is visible in the provider URL. Authenticate it using a dedicated
+    # HMAC context so knowing the URL is not enough to supply the cookie.
+    return hmac.new(config.SECRET_KEY.encode(), b"prr-oauth-browser:" + state.encode(), hashlib.sha256).hexdigest()
+
+
+def _binding_matches(state: str, binding: str | None) -> bool:
+    return bool(state and binding) and hmac.compare_digest(_oauth_binding(state).encode(), binding.encode())
+
+
+def _start_redirect(provider_id: str, purpose: str, next_path: str, user_id: int | None = None) -> RedirectResponse:
+    url, state = start(provider_id, purpose, next_path, user_id)
+    response = RedirectResponse(url, status_code=303)
+    response.set_cookie(
+        _oauth_cookie_name(), _oauth_binding(state),
+        max_age=LOGIN_STATE_MINUTES * 60,
+        httponly=True, samesite="lax",
+        secure=config.PUBLIC_URL.startswith("https://"), path="/",
+    )
+    return response
+
+
+def _clear_oauth_cookie(response) -> None:
+    response.delete_cookie(
+        _oauth_cookie_name(), path="/", httponly=True, samesite="lax",
+        secure=config.PUBLIC_URL.startswith("https://"),
+    )
+
+
+def finish(provider_id: str, code: str, state: str, *, browser_binding: str | None,
+           current_user_id: int | None) -> tuple[dict, int]:
+    """Complete a browser-bound sign-in. Returns the login state and the user's id."""
+    if not _binding_matches(state, browser_binding):
+        raise AuthError("This sign-in link has expired or belongs to another browser. Please try again.")
     st = _take_state(state, provider_id)
+    if st["purpose"] == "connect":
+        if (current_user_id is None or current_user_id != st["user_id"]
+                or not db.row("SELECT id FROM users WHERE id = ? AND disabled = 0", (current_user_id,))):
+            raise AuthError("Sign in to the same account before connecting GitHub. Please try again.")
     p = _provider(provider_id)
     ident = _github_identity(p, code, st) if p.kind == "github" else _oidc_identity(p, code, st)
 
@@ -418,7 +461,7 @@ def _require_enabled() -> None:
 def login(provider_id: str, next: str = "/"):
     _require_enabled()
     try:
-        return RedirectResponse(start(provider_id, "login", _safe_next(next)), status_code=303)
+        return _start_redirect(provider_id, "login", _safe_next(next))
     except AuthError as e:
         return RedirectResponse(f"/login?{urlencode({'error': str(e)})}", status_code=303)
 
@@ -427,31 +470,46 @@ def login(provider_id: str, next: str = "/"):
 def connect_github(request: Request, next: str = "/account"):
     _require_enabled()
     user_id = session_user_id(request)
-    if not user_id:
+    if not user_id or not db.row("SELECT id FROM users WHERE id = ? AND disabled = 0", (user_id,)):
         return RedirectResponse("/login", status_code=303)
-    return RedirectResponse(start("github", "connect", _safe_next(next), user_id), status_code=303)
+    return _start_redirect("github", "connect", _safe_next(next), user_id)
 
 
 @router.get("/callback/{provider_id}")
-def callback(provider_id: str, code: str = "", state: str = "", error: str = "", error_description: str = ""):
+def callback(request: Request, provider_id: str, code: str = "", state: str = "", error: str = "",
+             error_description: str = ""):
     _require_enabled()
+    binding = request.cookies.get(_oauth_cookie_name())
+
+    # A callback from another flow must not clear the legitimate browser's cookie.
+    def finish_response(response: RedirectResponse) -> RedirectResponse:
+        if _binding_matches(state, binding):
+            _clear_oauth_cookie(response)
+        return response
+
     if error:
-        return RedirectResponse(f"/login?{urlencode({'error': error_description or error})}", status_code=303)
+        if _binding_matches(state, binding):
+            # Provider cancellation also ends the matching transaction.
+            db.execute("DELETE FROM login_states WHERE state = ? AND provider = ?", (state, provider_id))
+        return finish_response(RedirectResponse(
+            f"/login?{urlencode({'error': error_description or error})}", status_code=303,
+        ))
     try:
-        st, user_id = finish(provider_id, code, state)
+        st, user_id = finish(provider_id, code, state, browser_binding=binding,
+                             current_user_id=session_user_id(request))
     except AuthError as e:
         log.info("Sign-in with %s failed: %s", provider_id, e)
-        return RedirectResponse(f"/login?{urlencode({'error': str(e)})}", status_code=303)
+        return finish_response(RedirectResponse(f"/login?{urlencode({'error': str(e)})}", status_code=303))
     from .access import audit, load_user
 
     user = load_user(user_id)
     if st["purpose"] == "connect":
         audit(user, "github.connect", detail={"login": user.github_login})
-        return RedirectResponse(_safe_next(st["next_path"]), status_code=303)
+        return finish_response(RedirectResponse(_safe_next(st["next_path"]), status_code=303))
     audit(user, "login", detail={"provider": provider_id})
     response = RedirectResponse(_safe_next(st["next_path"]), status_code=303)
     _set_cookie(response, create_session(user_id))
-    return response
+    return finish_response(response)
 
 
 @router.post("/logout")
@@ -461,4 +519,5 @@ def logout(request: Request):
         db.execute("DELETE FROM sessions WHERE token_hash = ?", (_hash(token),))
     response = JSONResponse({"ok": True})
     response.delete_cookie(SESSION_COOKIE, path="/")
+    _clear_oauth_cookie(response)
     return response
