@@ -6,8 +6,8 @@
 
 # Base images: Node.js LTS and the Python version the app is tested with. Dependabot proposes
 # patch updates; moving to a new Node.js LTS or Python version is done by hand.
-FROM node:26-bookworm-slim@sha256:c54438ba7af5c051f986abcbd084d07111a0c442343f3c27941806a4dddcb57c AS node-base
-FROM ghcr.io/astral-sh/uv:0.13.12@sha256:9a080616fc96583cc7014041433121eec66b0e00d255a25b4d9ba81397716fbb AS uv
+FROM node:26-bookworm-slim@sha256:91800df00693b328158b9ed5ed77eb28d63afdba500fed37789eed57dc17e214 AS node-base
+FROM ghcr.io/astral-sh/uv:0.14.0@sha256:63f073253f2826c7776cfd6072c08003422c4ada0ed87c7edc734ad2358f2c7f AS uv
 
 # Node.js with a current npm: the npm bundled with Node 22 carries packages with known vulnerabilities.
 FROM node-base AS node
@@ -21,7 +21,7 @@ COPY frontend/ ./
 RUN npm run build
 
 
-FROM python:3.13-slim-bookworm@sha256:f0fa218d5b06f9b9235024fa061cde2cb141f726de52134471053d2d9b5324a3
+FROM python:3.13-slim-bookworm@sha256:e7eb637a371cde6969075753238611dfda78dc9eeea4b5790708ebf4f1addee7
 
 # The GitHub CLI release to install. Its download is checked against the release's checksums.
 ARG GH_VERSION=2.106.0
