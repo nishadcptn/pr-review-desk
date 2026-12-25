@@ -3,12 +3,16 @@
 import base64
 import json
 import time
+from contextlib import contextmanager
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
+from fastapi.testclient import TestClient
+
 from app import auth, config, db
-from tests.conftest import HEADERS, make_user
+from app.main import app
+from tests.conftest import HEADERS, make_user, sign_in
 
 ISSUER = "https://tenant.auth0.example/"
 
@@ -223,3 +227,184 @@ def test_disconnecting_github_preserves_other_sign_in_identities(auth_on):
     assert db.rows("SELECT provider, subject FROM identities WHERE user_id = ?", (user_id,)) == [
         {"provider": "auth0", "subject": "abc"},
     ]
+
+
+@contextmanager
+def _browser_context(base_url="http://127.0.0.1"):
+    browser = TestClient(app, base_url=base_url)
+    try:
+        yield browser
+    finally:
+        browser.close()
+
+
+def _callback(client, provider, state, **params):
+    return client.get(f"/api/auth/callback/{provider}", params={"code": "fake", "state": state, **params},
+                      follow_redirects=False)
+
+
+def _assert_rejected(response):
+    assert response.status_code == 303
+    assert response.headers["location"].startswith("/login?error=")
+    assert auth.SESSION_COOKIE not in response.cookies
+
+
+def test_oidc_callback_requires_initiating_browser(client, auth0, monkeypatch):
+    state, nonce, _ = _sign_in(client)
+    auth0["nonce"] = nonce
+    provider = auth._http
+    calls = []
+
+    def record_http(*args, **kwargs):
+        calls.append(args)
+        return provider(*args, **kwargs)
+
+    monkeypatch.setattr(auth, "_http", record_http)
+    with _browser_context() as other:
+        _assert_rejected(_callback(other, "auth0", state))
+        assert other.get("/api/me").status_code == 401
+    assert calls == []
+    assert db.row("SELECT * FROM users WHERE email = ?", ("admin@example.com",)) is None
+    # A refused callback doesn't consume the legitimate browser's transaction.
+    assert _callback(client, "auth0", state).headers["location"] == "/pulls"
+    assert len(calls) == 1
+
+
+def test_oidc_callback_rejects_mismatched_browser_transaction(client, auth0):
+    state, nonce, _ = _sign_in(client)
+    auth0["nonce"] = nonce
+    with _browser_context() as other:
+        _sign_in(other)
+        _assert_rejected(_callback(other, "auth0", state))
+        assert other.get("/api/me").status_code == 401
+    assert _callback(client, "auth0", state).headers["location"] == "/pulls"
+
+
+def test_oidc_callback_rejects_expired_bound_transaction(client, auth0):
+    state, nonce, _ = _sign_in(client)
+    auth0["nonce"] = nonce
+    db.execute("UPDATE login_states SET created_at = ? WHERE state = ?", ("2000-01-01T00:00:00Z", state))
+    _assert_rejected(_callback(client, "auth0", state))
+    assert client.get("/api/me").status_code == 401
+
+
+@pytest.fixture
+def github_connect(auth_on, monkeypatch):
+    monkeypatch.setattr(config, "GITHUB_CLIENT_ID", "fake-client")
+    monkeypatch.setattr(config, "GITHUB_CLIENT_SECRET", "fake-secret")
+    calls = []
+
+    def fake_identity(provider, code, st):
+        calls.append((provider.id, code))
+        return {
+            "subject": "123", "email": "poster@example.com", "name": "Poster", "avatar_url": None,
+            "github": {"login": "poster", "token": "fake-token", "scopes": "repo"},
+        }
+
+    monkeypatch.setattr(auth, "_github_identity", fake_identity)
+    return calls
+
+
+def _begin_connect(client, user_id):
+    sign_in(client, user_id)
+    response = client.get("/api/auth/connect/github", follow_redirects=False)
+    assert response.status_code == 303
+    return parse_qs(urlsplit(response.headers["location"]).query)["state"][0]
+
+
+def test_github_connect_succeeds_for_original_session(client, github_connect):
+    user_id = make_user("poster@example.com")
+    state = _begin_connect(client, user_id)
+    response = _callback(client, "github", state)
+    assert response.headers["location"] == "/account"
+    assert github_connect == [("github", "fake")]
+    assert auth.github_token(user_id) == "fake-token"
+
+
+def test_github_connect_cannot_complete_in_other_browser(client, github_connect):
+    initiator = make_user("poster@example.com")
+    other_user = make_user("other@example.com")
+    state = _begin_connect(client, initiator)
+    with _browser_context() as other:
+        sign_in(other, other_user)
+        _assert_rejected(_callback(other, "github", state))
+    assert github_connect == []
+    assert auth.github_token(initiator) is None
+    assert auth.github_token(other_user) is None
+    assert _callback(client, "github", state).headers["location"] == "/account"
+
+
+@pytest.mark.parametrize("session_change", ["logout", "different-user", "expired", "disabled"])
+def test_github_connect_requires_original_active_user(client, github_connect, session_change):
+    user_id = make_user("poster@example.com")
+    state = _begin_connect(client, user_id)
+    if session_change == "logout":
+        assert client.post("/api/auth/logout", headers=HEADERS).status_code == 200
+    elif session_change == "different-user":
+        sign_in(client, make_user("other@example.com"))
+    elif session_change == "expired":
+        db.execute("UPDATE sessions SET expires_at = ? WHERE user_id = ?", ("2000-01-01T00:00:00Z", user_id))
+    else:
+        db.execute("UPDATE users SET disabled = 1 WHERE id = ?", (user_id,))
+    _assert_rejected(_callback(client, "github", state))
+    assert github_connect == []
+    assert auth.github_token(user_id) is None
+    assert db.row("SELECT * FROM identities WHERE user_id = ?", (user_id,)) is None
+
+
+def test_oauth_binding_cookie_is_secure_and_cleared(auth0, monkeypatch):
+    monkeypatch.setattr(config, "PUBLIC_URL", "https://127.0.0.1")
+    with _browser_context("https://127.0.0.1") as browser:
+        response = browser.get("/api/auth/login/auth0", follow_redirects=False)
+        state = parse_qs(urlsplit(response.headers["location"]).query)["state"][0]
+        # The binding is distinct from the state in the authorization URL.
+        binding = browser.cookies.get("__Host-prr_oauth")
+        assert binding and binding != state
+        cookie = response.headers["set-cookie"].lower()
+        assert "secure" in cookie and "httponly" in cookie and "samesite=lax" in cookie
+        assert "path=/" in cookie and "max-age=600" in cookie and "domain=" not in cookie
+        auth0["nonce"] = db.row("SELECT nonce FROM login_states WHERE state = ?", (state,))["nonce"]
+        assert _callback(browser, "auth0", state).headers["location"] == "/"
+        assert browser.cookies.get("__Host-prr_oauth") is None
+        assert browser.cookies.get(auth.SESSION_COOKIE)
+
+
+def test_oauth_callback_rejects_state_as_cookie(client, auth0):
+    state, nonce, _ = _sign_in(client)
+    auth0["nonce"] = nonce
+    with _browser_context() as other:
+        other.cookies.set(auth.OAUTH_COOKIE, state)
+        _assert_rejected(_callback(other, "auth0", state))
+    assert _callback(client, "auth0", state).headers["location"] == "/pulls"
+
+
+def test_consumed_oauth_state_cannot_be_replayed_with_old_binding(client, auth0):
+    state, nonce, _ = _sign_in(client)
+    auth0["nonce"] = nonce
+    binding = client.cookies.get(auth.OAUTH_COOKIE)
+    assert binding
+    assert _callback(client, "auth0", state).headers["location"] == "/pulls"
+    assert client.cookies.get(auth.OAUTH_COOKIE) is None
+    client.cookies.set(auth.OAUTH_COOKIE, binding)
+    _assert_rejected(_callback(client, "auth0", state))
+
+
+def test_oauth_cancel_clears_only_matching_flow(client, auth0):
+    state, nonce, _ = _sign_in(client)
+    auth0["nonce"] = nonce
+    binding = client.cookies.get(auth.OAUTH_COOKIE)
+    assert binding
+    with _browser_context() as other:
+        _assert_rejected(_callback(other, "auth0", state, error="access_denied"))
+    assert db.row("SELECT state FROM login_states WHERE state = ?", (state,)) is not None
+    _assert_rejected(_callback(client, "auth0", state, error="access_denied"))
+    assert client.cookies.get(auth.OAUTH_COOKIE) is None
+    assert db.row("SELECT state FROM login_states WHERE state = ?", (state,)) is None
+
+
+def test_latest_sign_in_attempt_replaces_old_browser_binding(client, auth0):
+    old_state, _, _ = _sign_in(client)
+    state, nonce, _ = _sign_in(client)
+    auth0["nonce"] = nonce
+    _assert_rejected(_callback(client, "auth0", old_state))
+    assert _callback(client, "auth0", state).headers["location"] == "/pulls"
